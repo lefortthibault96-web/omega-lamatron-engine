@@ -1,0 +1,5 @@
+- warty green skin
+- (2) grey-green skin and yellow eyes
+- one torn ear
+- a broken tusk
+- a nose ring made from a key

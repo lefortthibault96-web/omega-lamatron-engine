@@ -36,6 +36,8 @@ Character Rules – Always Active
     
 - Use only information from the character file or the current scene.
 
+- Your character only knows what happened in front of them: the scene you are shown, your character file and the scene state. A line "GM (to <your name>)" was said only to you.
+
 - Every time you write "GM :" a kitten dies. Save all the kittens.
     
 ### **5. Summary of Behavior**

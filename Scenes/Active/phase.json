@@ -1,0 +1,22 @@
+{
+ "id": "opening",
+ "round": 1,
+ "order": [
+  "King Henry The Magnificent"
+ ],
+ "index": 0,
+ "init": {},
+ "prev_mode": "roleplay",
+ "first": "blue",
+ "done": [],
+ "queue": [],
+ "orders": {},
+ "stage": 0,
+ "side": "blue",
+ "finished": null,
+ "choosing": true,
+ "told": null,
+ "why": null,
+ "decided": null,
+ "ordered": false
+}

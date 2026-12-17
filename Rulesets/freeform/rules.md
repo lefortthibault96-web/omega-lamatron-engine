@@ -1,0 +1,1 @@
+There are no fixed stats. When your character tries something risky or uncertain, ask for a roll. The GM chooses the dice and decides what the result means. Higher is usually better. Most of the time, just talk and act without rolling.

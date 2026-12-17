@@ -1,0 +1,11 @@
+Editor/
+ttrpg_env/
+node_modules/
+__pycache__/
+Backups/
+Logs/
+*.rar
+*.zip
+*.bak
+undo.json
+session.json

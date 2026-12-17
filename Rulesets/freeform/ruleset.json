@@ -1,0 +1,22 @@
+{
+  "format": "lamatron-ruleset",
+  "version": 1,
+  "id": "freeform",
+  "name": "Freeform",
+  "rules_file": "rules.md",
+
+  "sheet": { "fields": {} },
+
+  "actions": {
+    "roll": {
+      "name": "Ask for a roll",
+      "description": "Attempt something risky or uncertain. The GM picks the dice and decides what the result means.",
+      "target": "optional",
+      "params": {
+        "what": { "source": "llm", "description": "What you are attempting, in a few words" },
+        "formula": { "source": "dm", "type": "text", "label": "dice", "prompt": "Dice for {actor} — {what}?", "default": "1d20" }
+      },
+      "resolve": { "type": "dice_roll", "formula": { "type": "param", "name": "formula" }, "label": "{what}" }
+    }
+  }
+}

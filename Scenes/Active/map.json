@@ -1,0 +1,126 @@
+{
+ "places": {
+  "cellblock_1": {
+   "name": "Cellblock 1",
+   "description": "Row of 8 prisoner cells",
+   "x": 817.0,
+   "y": 205.0
+  },
+  "guard_station": {
+   "name": "Guard Station",
+   "description": "Small room for guards on duty",
+   "x": 304.0,
+   "y": 56.0
+  },
+  "warden_s_office": {
+   "name": "Warden's Office",
+   "description": "Private space for the prison warden",
+   "x": 571.0,
+   "y": 48.0
+  },
+  "solitary_confinement": {
+   "name": "Solitary Confinement",
+   "description": "Isolated cell for prisoners on punishment",
+   "x": 1032.0,
+   "y": 206.0
+  },
+  "supply_closet": {
+   "name": "Supply Closet",
+   "description": "Storage for prison supplies and equipment",
+   "x": 300.0,
+   "y": 395.0
+  },
+  "med_bay": {
+   "name": "Med Bay",
+   "description": "Infirmary for treating injuries and illnesses",
+   "x": 570.0,
+   "y": 395.0
+  },
+  "admin_offices": {
+   "name": "Admin Offices",
+   "description": "Workspaces for administrative staff",
+   "x": 755.0,
+   "y": 395.0
+  },
+  "dining_hall": {
+   "name": "Dining Hall",
+   "description": "Area for serving and eating meals",
+   "x": 923.0,
+   "y": 574.0
+  },
+  "recreation_yard": {
+   "name": "Recreation Yard",
+   "description": "Outdoor space for prisoners' exercise and leisure",
+   "x": 300.0,
+   "y": 570.0
+  },
+  "storage_annex": {
+   "name": "Storage Annex",
+   "description": "Additional storage for supplies and equipment",
+   "x": 936.0,
+   "y": 398.0
+  },
+  "dining": {
+   "name": "dining",
+   "description": "",
+   "x": 513.0,
+   "y": 218.0
+  }
+ },
+ "paths": [
+  {
+   "a": "cellblock_1",
+   "b": "guard_station",
+   "label": "Corridor",
+   "locked": false
+  },
+  {
+   "a": "guard_station",
+   "b": "warden_s_office",
+   "label": "Door",
+   "locked": false
+  },
+  {
+   "a": "cellblock_1",
+   "b": "solitary_confinement",
+   "label": "Corridor",
+   "locked": false
+  },
+  {
+   "a": "cellblock_1",
+   "b": "supply_closet",
+   "label": "Corridor",
+   "locked": false
+  },
+  {
+   "a": "dining_hall",
+   "b": "recreation_yard",
+   "label": "gate",
+   "locked": false
+  },
+  {
+   "a": "admin_offices",
+   "b": "med_bay",
+   "label": "corridor",
+   "locked": false
+  },
+  {
+   "a": "admin_offices",
+   "b": "storage_annex",
+   "label": "stairs",
+   "locked": false
+  },
+  {
+   "a": "dining_hall",
+   "b": "storage_annex",
+   "label": "corridor",
+   "locked": false
+  }
+ ],
+ "positions": {
+  "Jane": "solitary_confinement",
+  "Durg": "solitary_confinement",
+  "Grik": "solitary_confinement",
+  "Pell": "solitary_confinement"
+ }
+}

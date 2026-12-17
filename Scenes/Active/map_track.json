@@ -1,0 +1,35 @@
+{
+ "d20lite": {
+  "party_at": [
+   "solitary_confinement"
+  ],
+  "when": {}
+ },
+ "d100": {
+  "party_at": [
+   "solitary_confinement"
+  ],
+  "when": {}
+ },
+ "d100s": {
+  "party_at": [
+   "solitary_confinement"
+  ],
+  "when": {
+   "0|solitary_confinement": false,
+   "1|solitary_confinement": false
+  }
+ },
+ "freeform": {
+  "party_at": [
+   "solitary_confinement"
+  ],
+  "when": {}
+ },
+ "turnip28": {
+  "party_at": [
+   "solitary_confinement"
+  ],
+  "when": {}
+ }
+}

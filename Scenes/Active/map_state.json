@@ -1,0 +1,10 @@
+{
+ "d100s": {
+  "world": {},
+  "places": {
+   "solitary_confinement": {"traits": ["spawner"]},
+   "cellblock_1": {"traits": ["spawner"]}
+  },
+  "spawned": []
+ }
+}

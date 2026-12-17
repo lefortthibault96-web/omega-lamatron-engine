@@ -1,0 +1,7 @@
+- baker
+- blacksmith
+- (2) farmer
+- fishmonger
+- night watchman
+- herbalist
+- tax collector
