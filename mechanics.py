@@ -6,6 +6,7 @@
 import json
 import re
 import shlex
+import wording
 
 import items as itm
 
@@ -19,12 +20,34 @@ from answers import pick_from, read_json
 from journal import Journal
 from player_turn import (COMMENT, NO_ACTION, build_intent_messages, build_intent_schema,
                          describe_decision, parse_intent)
-from rules_engine import ActionContext, RuleError, check_requirement, derived_values, resolve_action, stat_view
-from ruleset import list_rulesets, load_ruleset
+from rules_engine import ActionContext, RuleError, check_requirement, derived_values, prompt_view, resolve_action, stat_view
+from ruleset import FREEFORM_ID, list_rulesets, load_ruleset
 from sheets import Sheet, ensure_state, format_state, get_path, join_frontmatter, set_path
 
 console = Console()
 
+
+
+def _held_ids(state) -> set:
+    """{("conditions", id), ("traits", id)} a character has now."""
+    out = set()
+    if isinstance(state, dict):
+        for key in ("conditions", "traits"):
+            for x in state.get(key) or []:
+                tid = x.get("name") if isinstance(x, dict) else x
+                if tid:
+                    out.add((key, str(tid)))
+    return out
+
+
+def _ci(cards, key):
+    """A card by id, letter case ignored."""
+    if not isinstance(cards, dict):
+        return None
+    if key in cards:
+        return cards[key]
+    low = str(key).lower()
+    return next((v for k, v in cards.items() if str(k).lower() == low), None)
 
 class MechanicsMixin:
     # ------------------------------------------------------------------
@@ -37,15 +60,17 @@ class MechanicsMixin:
         self.last_turn = None
         self.sheets = {}
         self.dice_log = []      # every roll this session (UI); entries carry their txn id
-        saved = self.saved_ruleset()
+        # The last ruleset used (session.json), else config's ACTIVE_RULESET. A missing or
+        # broken one gives the built-in Freeform (ruleset.load_ruleset), never "no ruleset".
+        first = self.saved_ruleset() or ACTIVE_RULESET or FREEFORM_ID
         try:
-            self.load_ruleset(saved or ACTIVE_RULESET)
-        except Exception as e:                       # the saved one is gone or broken: the default
-            if not saved or saved == ACTIVE_RULESET:
+            self.load_ruleset(first)
+        except Exception as e:
+            if first == FREEFORM_ID:
                 raise
-            console.print(f"[yellow]Couldn't load the last ruleset ({escape(saved)}): {escape(str(e))}. "
-                          f"Using {ACTIVE_RULESET}.[/yellow]")
-            self.load_ruleset(ACTIVE_RULESET)
+            console.print(f"[yellow]Couldn't load the ruleset {escape(first)}: {escape(str(e))}. "
+                          f"Using Freeform.[/yellow]")
+            self.load_ruleset(FREEFORM_ID)
 
     # The ruleset in use is remembered across restarts (session.json next to config.py).
     SESSION_FILE = RULESETS_DIR.parent / "session.json"
@@ -92,6 +117,7 @@ class MechanicsMixin:
         self.ruleset = load_ruleset(RULESETS_DIR, ruleset_id)
         import utils
         utils.RESULTS_IN_SCENE = self.option("results_in_scene")
+        utils.STORY_RESULTS = self.option("story_results")
         self.remember_ruleset(self.ruleset.id)
         self.sheets = {p.stem: Sheet(p) for p in self.agent.character_paths}
         for sheet in self.sheets.values():
@@ -214,32 +240,66 @@ class MechanicsMixin:
         sheet = self.sheet_for(name)
         if sheet is None:
             return ""
-        text = sheet.body.strip()
-        if self.ruleset.sheet_fields or self.ruleset.has_mechanics:
+        on = lambda k: self.turn_part(k, name)       # (the ruleset's "prompt_parts", or the prompt that builds their turns)   # noqa: E731
+        text = self.prompt_description(name) if on("description") else ""
+        if (self.ruleset.sheet_fields or self.ruleset.has_mechanics) and on("stats"):
             state = ensure_state(sheet, self.ruleset)
             text += f"\n\n### Current stats ({self.ruleset.name})\n{self.prompt_state(state, name)}"
-        memories = self.memory_prompt_text(name)     # only in this character's own prompt
+        memories = self.memory_prompt_text(name) if on("memories") else ""     # only in this character's own prompt
         if memories:
             text += f"\n\n{memories}"
+        return text.strip()
+
+    def list_source(self, asker) -> list[dict]:
+        """Who a "list" spec can name (rules_engine.LIST_SOURCE): the characters in play, in table order."""
+        import action_table
+        out = []
+        for n in self.in_play() if hasattr(self, "in_play") else self.agent.character_names:
+            st = self.state_for(n)
+            desc = re.sub(r"^#+ .*$", "", self.prompt_description(n), flags=re.M)
+            out.append({"name": n, "state": st, "relation": action_table.relation(self, asker, n) if asker else None,
+                        "group": self.ruleset.category_of(st) if st is not None else None, "description": " ".join(desc.split())})
+        return out
+
+    def prompt_description(self, name, pid=None) -> str:
+        """The sheet's text, as its traits and conditions change it ("prompt": {"description": …}), in the
+        prompt `pid` (None: the one that builds their turns)."""
+        sheet = self.sheet_for(name)
+        if sheet is None:
+            return ""
+        text = sheet.body.strip()
+        if self.ruleset.sheet_fields or self.ruleset.has_mechanics:
+            pid = pid or (self.turn_prompt_id(name) if name in self.agent.character_names else None)
+            view = prompt_view(self.ruleset, name, ensure_state(sheet, self.ruleset), pid)
+            if view["replace"] is not None:
+                text = view["replace"]
+            if view["add"]:
+                text = (text + "\n\n" + "\n".join(view["add"])).strip()
         return text
 
-    def prompt_state(self, state, name="") -> str:
-        """Stats for prompts, with items written out readably and calculated stats worked out."""
+    def prompt_state(self, state, name="", pid=None) -> str:
+        """Stats for prompts, with items written out readably and calculated stats worked out. Fields
+        and traits say what their "prompt" asks (hidden, in words: prompt_view), the words after the numbers."""
+        lines = []
         if isinstance(state, dict):
             calc = {k: v for k, v in derived_values(self.ruleset, name, state).items() if v is not None}
             calc.update({k: v["value"] for k, v in stat_view(self.ruleset, name, state).items()})   # with modifiers
             if calc:
                 state = {**state, **calc}
+            pid = pid or (self.turn_prompt_id(name) if name in self.agent.character_names else None)
+            view = prompt_view(self.ruleset, name, state, pid)
+            state, lines = view["state"], view["lines"]
+        words = ("\n" + "\n".join(lines)) if lines else ""
         if not isinstance(state, dict) or "items" not in state:
-            return format_state(state)
+            return format_state(state) + words
         rest = {k: v for k, v in state.items() if k != "items"}
-        lines = itm.summary_lines(self.ruleset, state)
+        kit = itm.summary_lines(self.ruleset, state)
         text = format_state(rest)
-        text += "\nitems:\n" + ("\n".join(lines) if lines else "- (nothing)")
+        text += "\nitems:\n" + ("\n".join(kit) if kit else "- (nothing)")
         ground = self.load_ground()
         if ground:
             text += "\nOn the ground nearby: " + ", ".join(ground)
-        return text
+        return text + words
 
     def find_character(self, token: str):
         """Match a typed or LLM-given name to a loaded character (case-insensitive, prefix)."""
@@ -352,7 +412,8 @@ class MechanicsMixin:
             lines = []
             for t in e["targets"]:
                 where = self.battle_where(speaker, t) if t != speaker else None
-                bits = [b for b in (action_table.relation(self, speaker, t) if t != speaker else "yourself",
+                rel = action_table.relation(self, speaker, t) if t != speaker else "yourself"
+                bits = [b for b in (wording.say(self.ruleset, rel) if rel in ("friend", "foe") else rel,
                                     where[1] if where else "",
                                     action_table.target_info(self, speaker, a, t)) if b]
                 lines.append(f"{t} ({', '.join(bits)})" if bits else t)
@@ -373,7 +434,9 @@ class MechanicsMixin:
         from map import exits_text
         around = self.battle_surroundings(speaker) if on_grid else None
         if around and any(getattr(c, "facts", None) for ps in choices.values() for c in ps.values()):
-            things = {o["name"] for o in self.battle_for(speaker)["objects"]}     # (their goals say it better)
+            things = {o["name"] for o in self.battle_for(speaker)["objects"]}     # (their goals say it better…
+            noted = getattr(self, "_around_noted", (None, set()))
+            things -= noted[1] if noted[0] == speaker else set()                    # …unless a map card adds to it)
             things |= {t for ls in target_lines.values() for t in eligible}        # (and where the targets are is told with them)
             around = [x for x in around if not any(x.startswith(n + " (") for n in things)]
         talk = not (avail and self.has_to_act(speaker))
@@ -390,6 +453,7 @@ class MechanicsMixin:
             around=around,
             speed=self.battle_speed(speaker) if on_grid else 0,
             ask=self.phase_allows("ask_gm"), can_move=can_move, talk=talk, comment=comment,
+            rules=self.ruleset, show_around=self.turn_part("surroundings", speaker),
         )
         return msgs, build_intent_schema(self.ruleset, choices, targets, [e["name"] for e in exits],
                                          self.battle_move_choices(speaker) if can_move else None,
@@ -572,7 +636,7 @@ class MechanicsMixin:
     def resolve_and_record(self, actor_name, decision, prior_answers=None):
         """Resolve one action, apply effects to sheets, write the roll line to the scene.
         Must be called inside a journal transaction. Returns the ActionResult or None."""
-        action = self.ruleset.actions.get(decision["action"])
+        action = decision.get("_action") or self.ruleset.actions.get(decision["action"])
         if action is None:
             return None
 
@@ -629,6 +693,9 @@ class MechanicsMixin:
             target_name, target_sheet = result.target, self.sheet_for(result.target)
             target_state = ensure_state(target_sheet, self.ruleset) if target_sheet else None
         # --- apply effects (automatic; /undo reverts) ---
+        changed = [(n, _held_ids(before), _held_ids(after)) for n, before, after in
+                   ((actor_name, actor_state, result.actor_state), (target_name, target_state, result.target_state))
+                   if n and before is not None and after is not None]
         txn = self.journal.current
         if actor_sheet and result.actor_state != actor_state:
             if txn:
@@ -638,6 +705,12 @@ class MechanicsMixin:
             if txn:
                 txn.snapshot_sheet(target_sheet.path)
             target_sheet.set_state(self.ruleset.id, result.target_state)
+        for oname, ost in (getattr(result, "others", None) or {}).items():   # someone nearby who reacted (reactions.py)
+            osheet = self.sheet_for(oname)
+            if osheet is not None and ost != ensure_state(osheet, self.ruleset):
+                if txn:
+                    txn.snapshot_sheet(osheet.path)
+                osheet.set_state(self.ruleset.id, ost)
         if result.ground != ground:
             self.save_ground(result.ground)
         for st in (result.spaces or {}).values():     # map places / the world the action changed
@@ -666,19 +739,68 @@ class MechanicsMixin:
 
         line = result.report()
         console.print(f"[bold yellow]{line}[/bold yellow]")
-        self.agent.append_to_active_scene(line)
+        if not decision.get("_quiet") or result.rolls:      # a card's event steps: in the scene only when they roll
+            self.agent.append_to_active_scene(line)
         if result.board:                              # it moved someone on the battle map
             self.save_board(result.board, actor_name)
-        self.battle_settle(actor_name)                # casualties off the map, objectives
         acts = [e for e in result.effects if e.get("kind") == "activate"]
-        self.phase_order_next([e["name"] for e in acts], {e["name"]: e.get("order") for e in acts if e.get("order")}, by=actor_name)
+        if not decision.get("_quiet") or result.board or acts:   # a card's event steps that only change sheets: no more
+            self.battle_settle(actor_name)            # casualties off the map, objectives
+            self.phase_order_next([e["name"] for e in acts], {e["name"]: e.get("order") for e in acts if e.get("order")}, by=actor_name)
         self.dice_log.append({
             "who": actor_name, "action": action.name, "target": target_name,
             "rolls": result.rolls, "outcome": result.outcome, "line": line,
             "txn": id(txn) if txn else None,
         })
         del self.dice_log[:-200]
+        for n, before, after in changed:                 # conditions and traits that came or went
+            self.card_events_for_change(n, before, after)
         return result
+
+    # -- what a condition or trait does when something happens (its "on": {event: [steps]}) --
+    def card_events(self, event, names=None):
+        """Run every held card's steps for `event` (round_start, round_end), for each character
+        at the table (or `names`), with that character as the actor."""
+        names = list(names) if names is not None else list(self.present_names() if hasattr(self, "present_names") else self.agent.character_names)
+        for n in names:
+            st = self.state_for(n)
+            for kind, tid in sorted(_held_ids(st)):
+                self._card_event(n, kind, tid, event)
+
+    def card_events_for_change(self, name, before, after):
+        for kind, tid in sorted(after - before):
+            self._card_event(name, kind, tid, "gained")
+        for kind, tid in sorted(before - after):
+            self._card_event(name, kind, tid, "removed")
+
+    def _card_event(self, name, kind, tid, event):
+        import modifiers
+        from ruleset import Action
+        cards = self.ruleset.conditions if kind == "conditions" else self.ruleset.traits
+        steps = modifiers.events(_ci(cards, tid)).get(event)
+        if not steps:
+            return
+        depth = getattr(self, "_card_event_depth", 0)
+        if depth >= 3:                                   # a card that keeps giving itself back
+            console.print(f"[yellow]{escape(tid)}: {event} stopped (it set off too many others)[/yellow]")
+            return
+        act = Action(f"{kind[:-1]}:{tid}:{event}", {"name": (_ci(cards, tid) or {}).get("name") or tid,
+                                                    "target": "none", "resolve": {"type": "sequence", "steps": steps}})
+        act._ruleset = self.ruleset
+        self._card_event_depth = depth + 1
+        inside = self.journal.current is not None
+        if not inside:
+            self.journal.begin(f"{name}: {tid} ({event})")
+        try:
+            self.resolve_and_record(name, {"_action": act, "action": act.id, "target": "", "args": {}, "_quiet": True})
+            if not inside:
+                self.journal.commit()
+        except Exception:
+            if not inside:
+                self.journal.abort()
+            raise
+        finally:
+            self._card_event_depth = depth
 
     def log_gm_roll(self, expr, result):
         """A /r roll by the GM (private: not written to the scene)."""
@@ -739,12 +861,14 @@ class MechanicsMixin:
             return self.edit_space(name, label.replace(name, self.space_name(name)), fn)
         sheet = self.sheet_for(name)
         state = ensure_state(sheet, self.ruleset)
+        held = _held_ids(state)
         inside = self.journal.current is not None   # e.g. a battle map effect during a turn:
         txn = self.journal.begin(label)              # part of that undo step, which stays open
         try:
             txn.snapshot_sheet(sheet.path)
             fn(state)
             sheet.set_state(self.ruleset.id, state)
+            self.card_events_for_change(name, held, _held_ids(state))
             if not inside:
                 self.journal.commit()
         except (KeyError, ValueError, IndexError) as e:
@@ -965,14 +1089,19 @@ class MechanicsMixin:
         """Ask you where someone goes (None: the usual question). The web page also takes a click on the map."""
         return None
 
-    def character_picks(self, name, text, labels, prompt=None, board=None):
+    def character_picks(self, name, text, labels, prompt=None, board=None, mode=None):
         """A choice a character makes during an action. Played by the AI: their model picks, or the
-        dice when they don't reason. Played by you: None, so you are asked."""
+        dice when they don't reason. Played by you: None, so you are asked. mode (a reaction's
+        "answers", reactions.py): "full": their model even when they don't reason; "reasoning":
+        their model only when they reason, else the first choice."""
         if not self.played_by_ai(name):
             return self.pick_move(name, text, labels, board) if board is not None else None
         import random
         import action_table
-        if name not in self.agent.character_names or not action_table.reasoning_of(self, name)[0]:
+        reasons = name in self.agent.character_names and action_table.reasoning_of(self, name)[0]
+        if mode == "reasoning" and not reasons:
+            return labels[0]
+        if not reasons and mode != "full":
             return random.choice(labels)
         if prompt:
             p = self.custom_prompt(prompt)

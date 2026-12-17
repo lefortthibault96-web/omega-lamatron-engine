@@ -242,6 +242,10 @@ def save_character(characters_root: Path, name: str, loc: str, ruleset, *, expec
         if not isinstance(state, dict):
             return {"saved": False, "problems": ["Stats must be an object."]}
         state.setdefault("conditions", [])
+        import items as itm
+        no = itm.refused(ruleset, name, state)
+        if no:
+            return {"saved": False, "problems": no}
         fm[ruleset.id] = state
     if frontmatter_yaml is None and appearance is not None:
         if appearance.strip():

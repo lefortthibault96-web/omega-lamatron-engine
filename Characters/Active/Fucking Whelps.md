@@ -4,8 +4,8 @@ copy_of: Whelps
 profile: whelps
 turnip28:
   category: red
-  models: 4
-  panic: 0
+  models: 3
+  panic: 1
   move: 12
   attacks: 2
   inaccuracy: 5
@@ -15,12 +15,13 @@ turnip28:
   smoke: 0
   range: 18
   command: 0
-  leash: 0
-  weapon: close combat
-  commander: ''
+  leash: 3
+  commander: Dirty Harry
   conditions: []
   traits: [coherency, follower, dash]
   follow: ''
+  items:
+    Close Combat Weapons: {item: close_combat, equipped: true}
 battle: long_march
 battle_unit: 7
 ---

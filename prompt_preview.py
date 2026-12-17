@@ -43,6 +43,10 @@ def _sections(agent, role, parts):
              "tokens": agent.count_tokens_string(text)} for label, source, text in parts]
 
 
+def _one(viewer):
+    return viewer[0] if isinstance(viewer, (list, tuple)) and len(viewer) == 1 else None
+
+
 def _scene_for_preview(gm, budget_prompts, gm_input="", viewer=None):
     """The scene as the next turn would send it, seen by `viewer` — without summarizing anything.
     Returns (text, note)."""
@@ -54,10 +58,10 @@ def _scene_for_preview(gm, budget_prompts, gm_input="", viewer=None):
         from turns import _list, parse_collapsed_checkpoints, scene_rooms, trim_current
         tokens = sum(agent.count_tokens_string(m["content"]) for m in budget_prompts)
         room, most = scene_rooms(tokens)
-        plan = gm.batcher.plan(strip_mechanics(scene, viewer), room, most, parse_collapsed_checkpoints(scene))
+        plan = gm.batcher.plan(strip_mechanics(scene, viewer, story_cut=_one(viewer)), room, most, parse_collapsed_checkpoints(scene))
         text = trim_current(plan.text, most, agent.count_tokens_string) if plan.critical else plan.text
     except Exception as e:                              # never let the preview break the page
-        return strip_mechanics(scene, viewer), f"Couldn't work out the trimmed scene ({e}); showing the whole file."
+        return strip_mechanics(scene, viewer, story_cut=_one(viewer)), f"Couldn't work out the trimmed scene ({e}); showing the whole file."
     if not plan.critical and (plan.collapse or plan.summarize):
         return text, (f"Checkpoint(s) {_list(plan.collapse + plan.summarize)} will be summarised before this turn (if the settings "
                       "allow it): the real prompt will be shorter.")

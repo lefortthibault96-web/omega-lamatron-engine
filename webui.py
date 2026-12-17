@@ -415,10 +415,13 @@ class Game:
                        for k, e in gm.load_ground().items()],
             "ruleset": {"id": rs.id, "name": rs.name, "has_actions": rs.has_mechanics, "options": dict(rs.options),
                         "fast": fast,
-                        "fields": {k: {"type": (f or {}).get("type", "text")} for k, f in rs.sheet_fields.items()
+                        "fields": {k: {"type": (f or {}).get("type", "text"), **({"lower_better": True} if f.get("lower_better") else {})}
+                                   for k, f in rs.sheet_fields.items()
                                    if isinstance(f, dict)},
                         "hidden_traits": [k for k, t in rs.traits.items()
                                           if isinstance(t, dict) and t.get("show_on_card") is False],
+                        "hidden_conditions": [k for k, t in rs.conditions.items()
+                                              if isinstance(t, dict) and t.get("show_on_card") is False],
                         "slots": [{"id": k, "name": (v or {}).get("name") or k} for k, v in rs.slots.items()],
                         "categories": [{"id": k, "name": rs.category_name(k)} for k in rs.categories]},
             "rulesets": list_rulesets(RULESETS_DIR),
@@ -515,6 +518,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(settings_store.describe())
         if self.path.startswith("/api/prompt?"):
             return self._prompt_get()
+        if self.path == "/api/catalog":
+            import catalog
+            return self._json(catalog.as_json())
+        if self.path == "/api/context/words":
+            import wording
+            return self._json({"defaults": wording.DEFAULTS, "groups": wording.GROUPS})
         if self.path.startswith("/api/ruleset/"):
             from config import RULESETS_DIR
             from ruleset_store import StoreError, read_pack
@@ -539,6 +548,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if self.path == "/api/prompt/try":
             return self._prompt_try(data)
+        if self.path == "/api/context/try":
+            return self._context_try(data)
+        if self.path == "/api/context/around_default":       # today's "Around you", as steps, with these words
+            import wording
+
+            class _R:
+                pass
+            r = _R()
+            r.data = {"battlemap": {"words": data.get("words") if isinstance(data.get("words"), dict) else {}}}
+            return self._json(wording.default_around(r))
         if self.path.startswith("/api/ruleset"):
             return self._ruleset_post(data)
         if self.path == "/api/char/edit":
@@ -647,6 +666,8 @@ class Handler(BaseHTTPRequestHandler):
             out = read_character(characters_root, q.get("name", [""])[0], q.get("loc", ["table"])[0], rs)
             out["derived"] = derived_values(rs, out["name"], out.get("state") or out.get("state_preview"))
             out["mods"] = stat_view(rs, out["name"], out.get("state") or out.get("state_preview"))
+            st_ = out.get("state") or out.get("state_preview") or {}
+            out["items_allowed"] = [k for k in rs.items if itm.allowed(rs, k, out["name"], st_)]
             return self._json(out)
         except CharError as e:
             return self._json({"error": str(e)}, 404)
@@ -818,6 +839,45 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             gm.ruleset = was
             GAME.lock.release()
+
+    def _context_try(self, data):
+        """The editor's Dynamic context preview: what a character would read before choosing an action
+        (Around you, goals with what they'd come to, warnings), with a (maybe unsaved) ruleset."""
+        from config import RULESETS_DIR
+        from ruleset import Ruleset
+        gm = GAME.gm
+        if not GAME.lock.acquire(timeout=2):
+            return self._json({"error": "A turn is in progress. Try again when it's done."}, 409)
+        was = gm.ruleset
+        try:
+            draft = data.get("data") or {}
+            if draft.get("id") != was.id:
+                return self._json({"error": f"Switch the game to this ruleset first (it's playing {was.name})."}, 409)
+            names = gm.agent.character_names
+            who = str(data.get("who") or "") or (names[gm.agent.active_character_index] if names else "")
+            if who not in names:
+                return self._json({"error": "Nobody is at the table." if not names else f"{who} isn't at the table."}, 400)
+            gm.ruleset = Ruleset(draft, RULESETS_DIR / was.id)
+            self._drop_caches(gm)
+            import utils
+            story, utils.STORY_RESULTS = utils.STORY_RESULTS, gm.option("story_results")
+            try:
+                msgs, _ = gm.intent_messages(who, "", gm.with_orders(who, ""))
+            finally:
+                utils.STORY_RESULTS = story
+            return self._json({"who": who, "names": list(names), "text": msgs[-1]["content"]})
+        except Exception as e:
+            return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+        finally:
+            gm.ruleset = was
+            self._drop_caches(gm)
+            GAME.lock.release()
+
+    @staticmethod
+    def _drop_caches(gm):
+        for k in ("_battle_cache", "_goal_cache", "_can_cache"):    # kept per file change, not per ruleset
+            if hasattr(gm, k):
+                delattr(gm, k)
 
     def _char_post(self, data):
         from config import characters_root
@@ -1226,16 +1286,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _ruleset_delete(self, rid, rulesets_dir):
         """Delete a ruleset for good. The one in use: the game switches first."""
-        from ruleset import list_rulesets
-        from ruleset_store import StoreError, delete_pack
-        ids = list_rulesets(rulesets_dir)
-        if rid not in ids:
+        from ruleset import FREEFORM_ID, list_rulesets
+        from ruleset_store import BUILTIN_MSG, StoreError, delete_pack
+        if rid == FREEFORM_ID:
+            return self._json({"error": BUILTIN_MSG}, 400)
+        if rid not in list_rulesets(rulesets_dir):
             return self._json({"error": f"There's no ruleset called {rid!r}."}, 400)
-        others = [i for i in ids if i != rid]
-        if not others:
-            return self._json({"error": "That's the only ruleset: make another one before deleting it."}, 400)
         gm = GAME.gm
-        switch_to = others[0] if gm.ruleset.id == rid else None
+        switch_to = FREEFORM_ID if gm.ruleset.id == rid else None     # Freeform is always there
 
         def run():                                # on the game thread: never mid-turn
             if switch_to:

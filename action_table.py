@@ -124,11 +124,15 @@ def relation(gm, speaker, who) -> str | None:
     if not rs.categories or who not in gm.agent.character_names:
         return None
     mine, theirs = rs.category_of(gm.state_for(speaker)), rs.category_of(gm.state_for(who))
-    return "friend" if mine == theirs else "foe"
+    return "friend" if rs.same_side(mine, theirs) else "foe"
 
 
-def aim_of(action) -> str:
-    a = str(action.raw.get("aim") or "any").lower()
+def aim_of(action):
+    """"any", "foes", "friends", or a list of group ids (only characters of those groups)."""
+    raw = action.raw.get("aim")
+    if isinstance(raw, list):
+        return [str(g) for g in raw] or "any"
+    a = str(raw or "any").lower()
     return a if a in AIMS else "any"
 
 
@@ -187,10 +191,14 @@ def available(gm, speaker, choices=None) -> list[dict]:
             spec = a.raw.get("target_weight")
             aim = aim_of(a) if rs.categories else "any"
             # oneself: only for actions with a target weight or aimed at friends (Heal can, a headbutt can't)
-            for t in pool + ([speaker] if spec is not None or aim == "friends" else []):
+            mine = rs.category_of(state) if rs.categories else None
+            for t in pool + ([speaker] if spec is not None or aim == "friends" or isinstance(aim, list) and mine in aim else []):
                 rel = relation(gm, speaker, t)
                 if aim == "foes" and rel == "friend" or aim == "friends" and rel != "friend":
                     continue                   # not who this action is for
+                if isinstance(aim, list) and (t not in gm.agent.character_names and t != speaker
+                                              or rs.category_of(state if t == speaker else gm.state_for(t)) not in aim):
+                    continue                   # only characters of those groups
                 st = state if t == speaker else (gm.state_for(t) if t in gm.agent.character_names else None)
                 if t != speaker and hasattr(gm, "battle_sees") and not gm.battle_sees(speaker, t):
                     continue                   # behind something that blocks sight

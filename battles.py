@@ -1,9 +1,10 @@
 # battles.py — ready-made units and battles, described by the ruleset.
 #
 #   "profiles": {"fodder": {"name": "Fodder", "description": "…", "stats": {"models": 12, …}, "traits": ["coherency"]}}
+#       "items": ["black_powder"]: what a unit carries, each one equipped (a battle's unit can say its own)
 #   "battles": {"long_march": {"name": "A Long March", "description": "…", "w": 48, "h": 48,
 #       "objects": [{"name": "Bog", "kind": "terrain", "x": 5, "y": 30, "w": 9, "h": 9, "traits": ["dangerous"]}],
-#       "units": [{"profile": "fodder", "group": "red", "name": "Red Fodder", "at": [10, 40], "set": {"weapon": "missile"}}],
+#       "units": [{"profile": "fodder", "group": "red", "name": "Red Fodder", "at": [10, 40], "set": {"models": 8}, "items": ["missile"]}],
 #       "phase": "battle"}}
 #
 # /battle <id>: the units get sheets at the table, the map is drawn, everyone else steps out of
@@ -23,6 +24,7 @@ from rich.markup import escape
 
 import battlemap as B
 import grid as G
+import items as itm
 import scene_state as scst
 import units as U
 from character_store import CharError, _free_name, _path, list_characters
@@ -72,6 +74,16 @@ def validate(rs) -> list[str]:
         for k in st:
             if str(k).split(".")[0] not in rs.sheet_fields:
                 out.append(f"{where}: no stat {k} in the sheet")
+    def kit(where, ids):
+        if ids is None:
+            return
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            out.append(f"{where}: items must be a list of item ids")
+            return
+        out.extend(f"{where}: no item {i!r}" for i in ids if i not in rs.items)
+        slots = [(rs.items.get(i) or {}).get("slot") for i in ids]
+        if any(s and slots.count(s) > 1 for s in slots):
+            out.append(f"{where}: two items for the same slot")
     for pid, p in (prof or {}).items():
         w = f"profile {pid}"
         if not isinstance(p, dict):
@@ -79,6 +91,7 @@ def validate(rs) -> list[str]:
             continue
         stats(w, p.get("stats") or {})
         out += [f"{w}: unknown trait {t!r}" for t in p.get("traits") or [] if t not in rs.traits]
+        kit(w, p.get("items"))
     for bid, b in (bat or {}).items():
         w = f"battle {bid}"
         if not isinstance(b, dict):
@@ -97,14 +110,28 @@ def validate(rs) -> list[str]:
             if rs.categories and u.get("group") not in rs.categories:
                 out.append(f"{wu}: unknown group {u.get('group')!r}")
             stats(wu, u.get("set") or {})
+            kit(wu, u.get("items"))
         for i, o in enumerate(b.get("objects") or [], 1):
             if not isinstance(o, dict) or not str(o.get("name") or "").strip():
                 out.append(f"{w}, object {i}: needs a name")
     return out
 
 
+def kit_of(rs, ids) -> dict:
+    """A sheet's "items" from a profile's or a unit's item ids: each one carried, and equipped."""
+    out = {}
+    for i in ids or []:
+        d = rs.items.get(i)
+        if isinstance(d, dict):
+            e = itm.new_entry(rs, i)
+            if d.get("slot"):
+                e["equipped"] = True
+            out[itm.unique_name(out, d.get("name") or i)] = e
+    return out
+
+
 class BattlesMixin:
-    def _new_unit(self, pid, group, name=None, changes=None, start="") -> str:
+    def _new_unit(self, pid, group, name=None, changes=None, start="", unit_items=None) -> str:
         """A sheet at the table from a profile. Inside an undo step. Returns its name."""
         rs, root = self.ruleset, self.agent.characters_dir.parent
         p = (rs.data.get("profiles") or {})[pid]
@@ -116,6 +143,9 @@ class BattlesMixin:
         state.update(json.loads(json.dumps(p.get("stats") or {})))
         for k, v in (changes or {}).items():
             state[k] = v
+        ids = (unit_items if unit_items is not None else p.get("items"))
+        if ids is not None and (rs.items or rs.slots):
+            state["items"] = kit_of(rs, ids)
         if p.get("traits"):
             state["traits"] = list(p["traits"])
         fm = {"type": "Mobs", "copy_of": base, "profile": pid, rs.id: state}     # a copy: removed with its ✕
@@ -136,9 +166,25 @@ class BattlesMixin:
         out = []
         for path in paths:
             fm, body = split_frontmatter(path.read_text(encoding="utf-8"))
-            if fm.get("profile") and isinstance(fm.get(self.ruleset.id), dict):
-                out.append({"path": path, "fm": fm, "body": body})
+            if not isinstance(fm.get(self.ruleset.id), dict):
+                continue
+            if not fm.get("profile"):                  # made by hand: the profile its stats match, if only one does
+                pid = self._profile_of(fm[self.ruleset.id])
+                if not pid:
+                    continue
+                fm["profile"], fm["_guessed"] = pid, True
+            out.append({"path": path, "fm": fm, "body": body})
         return out
+
+    def _profile_of(self, state) -> str | None:
+        """The one profile whose stats a hand-made unit has (the stats play doesn't change), or None."""
+        resets = play_stats(self.ruleset)
+        hits = []
+        for pid, p in (self.ruleset.data.get("profiles") or {}).items():
+            st = {k: v for k, v in ((p or {}).get("stats") or {}).items() if k not in resets}
+            if st and all(state.get(k) == v for k, v in st.items()):
+                hits.append(pid)
+        return hits[0] if len(hits) == 1 else None
 
     def _put_aside(self, troops):
         """Units leave the table for the reserve, as they are."""
@@ -168,6 +214,13 @@ class BattlesMixin:
         for k, v in begin.items():
             if k in resets or k not in state:
                 state[k] = json.loads(json.dumps(v))
+        if fm.pop("_guessed", False):                    # made by hand: it is that profile now, with its traits
+            have = list(state.get("traits") or [])
+            state["traits"] = have + [x for x in (prof.get("traits") or []) if x not in have]
+        if (unit or {}).get("items") is not None:            # the battle says what they carry
+            state["items"] = kit_of(rs, unit["items"])
+        elif not state.get("items") and prof.get("items") is not None:
+            state["items"] = kit_of(rs, prof["items"])
         fm["battle"], fm["battle_unit"] = bid, slot
         table, path = self.agent.characters_dir, t["path"]
         self.journal.current.snapshot_sheet(path)
@@ -207,7 +260,7 @@ class BattlesMixin:
             if i in got:
                 name = self._ready(got[i], bid, i + 1, u)
             else:
-                name = self._new_unit(u["profile"], u.get("group"), u.get("name"), u.get("set"))
+                name = self._new_unit(u["profile"], u.get("group"), u.get("name"), u.get("set"), unit_items=u.get("items"))
                 path = self.agent.characters_dir / f"{name}.md"
                 fm, body = split_frontmatter(path.read_text(encoding="utf-8"))
                 path.write_text(join_frontmatter({**fm, "battle": bid, "battle_unit": i + 1}, body), encoding="utf-8")

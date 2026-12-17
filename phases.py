@@ -118,10 +118,91 @@ def normalize_hook(h) -> dict | None:
     return out
 
 
-def normalize(pid, d) -> dict:
+SIDES = ("groups", "allies")
+
+
+def _sides(d, rs=None) -> tuple[list, dict]:
+    """The sides of a group order: ([side ids, in order], {side id: [its groups]}).
+    "groups": ["red", "blue"] (each group a side), or ["red", "red_reserve"] grouped by hand:
+    [["red", "red_reserve"], ["blue"]]. With "sides": "allies", allied groups (the ruleset's
+    "allies") are one side. A side of several groups has their ids joined with "+"."""
+    raw = d.get("groups") if isinstance(d.get("groups"), list) else []
+    merge = d.get("sides") == "allies" and rs is not None
+    order, members = [], {}
+    by_alliance = {}
+    for g in raw:
+        if isinstance(g, list):
+            gs = [str(x) for x in g if str(x)]
+            if gs:
+                sid = "+".join(gs)
+                order.append(sid)
+                members[sid] = gs
+            continue
+        g = str(g)
+        if merge:
+            key = rs.side_of_group(g)
+            if key in by_alliance:
+                old = by_alliance[key]
+                new = old + "+" + g
+                order[order.index(old)] = new
+                members[new] = members.pop(old) + [g]
+                by_alliance[key] = new
+                continue
+            by_alliance[key] = g
+        order.append(g)
+        members[g] = [g]
+    return order, members
+
+
+TALK_ONLY, COMMENT_FIRST = "just_talk", "comment"     # built-in "actions" a phase denies / allows
+
+
+def legacy_turns(t) -> dict:
+    """A "turns" entry (catalog.TURNS) as the fields the turn loop reads (order, groups, stages…)."""
+    if not isinstance(t, dict):
+        return {}
+    yes = lambda v: str(v).lower() == "true"          # noqa: E731
+    k = t.get("type")
+    if k == "initiative":
+        return {"order": "initiative", "initiative": t.get("value"), "reroll": yes(t.get("reroll"))}
+    if k == "groups":
+        return {"order": "groups", "groups": t.get("groups")}
+    if k == "sides":
+        out = {"order": "alternate", "groups": t.get("sides"), "first": t.get("first", "roll"),
+               "stages": t.get("stages"), "pick": t.get("pick"), "sides": "allies" if yes(t.get("allies")) else "groups"}
+        if t.get("decider_prompt"):
+            out["chooser"] = {"who": t["decider"] if t.get("decider") is not None else 1,
+                              "prompt": t["decider_prompt"], "actions": yes(t.get("decider_actions"))}
+        return out
+    return {"order": "free"}
+
+
+def _steps_of(v) -> list:
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def normalize(pid, d, rs=None) -> dict:
     d = d if isinstance(d, dict) else {}
+    if isinstance(d.get("turns"), dict):                # the new form wins over the old fields
+        d = {**{k: v for k, v in d.items() if k not in ("order", "initiative", "reroll", "groups", "first", "stages",
+                                                        "pick", "chooser", "sides")}, **legacy_turns(d["turns"])}
+    sides, members = _sides(d, rs)
+    first = d.get("first") if isinstance(d.get("first"), str) else "roll"
+    if first not in ("roll", "same") and first not in sides:      # a group of a side that has several
+        first = next((sid for sid, gs in members.items() if first in gs), first)
     acts = d.get("actions") if isinstance(d.get("actions"), dict) else {}
+    allow = [str(x) for x in acts["allow"]] if isinstance(acts.get("allow"), list) else None
+    deny = [str(x) for x in acts.get("deny") or []]
+    comment = d["comment"].strip() if isinstance(d.get("comment"), str) else d.get("comment") is True
+    if allow is not None and COMMENT_FIRST in allow:     # offered, not a limit on the actions
+        comment = comment or True
+        allow = [x for x in allow if x != COMMENT_FIRST] or (None if allow == [COMMENT_FIRST] else [])
+    must_act = d.get("must_act") is True or TALK_ONLY in deny
+    deny = [x for x in deny if x not in (TALK_ONLY, COMMENT_FIRST)]
+    if allow is not None:
+        allow = [x for x in allow if x != TALK_ONLY]
     hooks = d.get("hooks") if isinstance(d.get("hooks"), dict) else {}
+    events = d.get("events") if isinstance(d.get("events"), dict) else {}
     rounds = d.get("rounds")
     return {
         "id": pid,
@@ -131,27 +212,32 @@ def normalize(pid, d) -> dict:
         "order": d.get("order") if d.get("order") in ORDERS else "free",
         "initiative": d.get("initiative"),
         "reroll": bool(d.get("reroll")),
-        "groups": [str(g) for g in d.get("groups") or []] if isinstance(d.get("groups"), list) else [],
-        "first": d.get("first") if isinstance(d.get("first"), str) else "roll",
+        "groups": sides,                 # the sides, in order (a group's id, or several joined with "+")
+        "members": members,              # side → its groups
+        "sides": d.get("sides") if d.get("sides") in SIDES else "groups",
+        "first": first,
         "stages": [x for x in d.get("stages") or [] if isinstance(x, dict)] if isinstance(d.get("stages"), list) else [],
         "pick": d.get("pick"),
         "chooser": d.get("chooser") if isinstance(d.get("chooser"), dict) else None,
         "hints": [h for h in d.get("hints") or [] if isinstance(h, dict)] if isinstance(d.get("hints"), list) else [],
-        "must_act": d.get("must_act") is True,
-        "comment": d["comment"].strip() if isinstance(d.get("comment"), str) else d.get("comment") is True,
+        "prompt": d.get("prompt") if isinstance(d.get("prompt"), str) and d.get("prompt") else None,   # builds its turns
+        "must_act": must_act,
+        "comment": comment,
         "checkpoint": d.get("checkpoint") if d.get("checkpoint") in CHECKPOINTS else None,
         "victory": d.get("victory") if isinstance(d.get("victory"), dict) else {},
         "rounds": rounds if isinstance(rounds, int) and not isinstance(rounds, bool) and rounds > 0 else None,
         "next": d.get("next") if isinstance(d.get("next"), str) and d.get("next") else None,
-        "allow": [str(x) for x in acts.get("allow") or []],
-        "deny": [str(x) for x in acts.get("deny") or []],
+        "allow": allow,                  # [] : no actions at all
+        "deny": deny,
         "hooks": {ev: [x for x in (normalize_hook(h) for h in hooks.get(ev) or []) if x] for ev in EVENTS},
+        "events": {ev: _steps_of(events.get(ev)) for ev in EVENTS},   # steps (rules_engine), the new form of hooks
+        "block": _steps_of(d.get("block")),                            # steps that "say" lines for the turn's prompt
     }
 
 
 def phases_of(ruleset) -> dict:
     raw = ruleset.data.get("phases")
-    return {pid: normalize(pid, d) for pid, d in raw.items()} if isinstance(raw, dict) else {}
+    return {pid: normalize(pid, d, ruleset) for pid, d in raw.items()} if isinstance(raw, dict) else {}
 
 
 def validate(data) -> list[str]:
@@ -169,17 +255,44 @@ def validate(data) -> list[str]:
         if not isinstance(d, dict):
             problems.append(f"{where} must be an object")
             continue
+        if d.get("turns") is not None:
+            problems += _validate_turns(d["turns"], where, data)
+            d = {**d, **legacy_turns(d["turns"])}
+            d.pop("turns")
+        ev = d.get("events")
+        if ev is not None:
+            if not isinstance(ev, dict):
+                problems.append(f"{where}: events must be {{moment: [steps]}}")
+            else:
+                for k, steps in ev.items():
+                    if k not in EVENTS:
+                        problems.append(f"{where}: no moment {k!r} (one of {', '.join(EVENTS)})")
+                    elif not isinstance(steps, list):
+                        problems.append(f"{where}, {k}: must be a list of steps")
+                    else:
+                        problems += _phase_steps_problems(steps, f"{where}, {EVENT_NAMES[k]}", data)
+        if d.get("block") is not None:
+            if not isinstance(d["block"], list):
+                problems.append(f"{where}: block must be a list of steps")
+            else:
+                problems += _phase_steps_problems(d["block"], f"{where}, turn block", data, in_event=False)
         if d.get("order", "free") not in ORDERS:
             problems.append(f"{where}: order must be one of {', '.join(ORDERS)}")
         if d.get("order") == "initiative" and d.get("initiative") is None:
             problems.append(f"{where}: an initiative order needs an initiative formula")
+        flat = [x for g in (d.get("groups") if isinstance(d.get("groups"), list) else [])
+                for x in (g if isinstance(g, list) else [g])]
         if d.get("order") in ("groups", "alternate"):
             gs = d.get("groups")
             if not isinstance(gs, list) or not gs:
                 problems.append(f"{where}: a group order needs a list of groups")
             else:
-                problems += [f"{where}: no group {g}" for g in gs if g not in cats]
-        if d.get("first") not in (None, "roll", "same") and d["first"] not in (d.get("groups") or []):
+                problems += [f"{where}: no group {g}" for g in flat if g not in cats]
+                if len(set(map(str, flat))) != len(flat):
+                    problems.append(f"{where}: a group is in more than one side")
+        if d.get("sides") is not None and d["sides"] not in SIDES:
+            problems.append(f"{where}: sides must be \"groups\" (each group takes its own turns) or \"allies\" (allied groups play as one side)")
+        if d.get("first") not in (None, "roll", "same") and d["first"] not in flat:
             problems.append(f"{where}: first must be \"roll\", \"same\" or one of its groups")
         if d.get("stages") is not None and (not isinstance(d["stages"], list) or not all(isinstance(x, dict) for x in d["stages"])):
             problems.append(f"{where}: stages must be a list of {{name, if}}")
@@ -193,6 +306,8 @@ def validate(data) -> list[str]:
         for s in d.get("stages") if isinstance(d.get("stages"), list) else []:
             if isinstance(s, dict) and s.get("through") and s["through"] not in actions:
                 problems.append(f"{where}: no action {s['through']!r} to give orders with")
+        if d.get("prompt") is not None and d["prompt"] not in (data.get("prompts") or {}):
+            problems.append(f"{where}: no prompt {d['prompt']!r} to build its turns")
         c = d.get("chooser")
         if c is not None and not isinstance(c, dict):
             problems.append(f"{where}: chooser must be {{who: formula, prompt: id}}")
@@ -213,7 +328,8 @@ def validate(data) -> list[str]:
             else:
                 for key in ("allow", "deny"):
                     for x in acts.get(key) or []:
-                        if not isinstance(x, str) or not (x.startswith("#") or x in actions or x in BUILTIN_ACTIONS):
+                        if not isinstance(x, str) or not (x.startswith("#") or x in actions or x in BUILTIN_ACTIONS
+                                                          or x in (TALK_ONLY, COMMENT_FIRST)):
                             problems.append(f"{where}: {key} names an unknown action {x!r}")
         hooks = d.get("hooks")
         if hooks is not None:
@@ -226,6 +342,51 @@ def validate(data) -> list[str]:
                     continue
                 problems += validate_steps(hs, f"{where}, {ev}", data, per_character=ev in ("turn_start", "turn_end"))
     return problems
+
+
+def _validate_turns(t, where, data) -> list[str]:
+    import catalog
+    if not isinstance(t, dict) or t.get("type") not in catalog.TURNS:
+        return [f"{where}: turns must be {{type: {' | '.join(catalog.TURNS)}, …}}"]
+    e, out = catalog.TURNS[t["type"]], []
+    known = {"type"} | {p["name"] for p in e["params"]}
+    out += [f"{where}: '{e['label']}' has no {k!r}" for k in t if k not in known]
+    for p in e["params"]:
+        v = t.get(p["name"])
+        if p.get("required") and (v is None or v == "" or v == []):
+            out.append(f"{where}: '{e['label']}' needs {p['label']}")
+        elif p["kind"] == "choice" and v is not None and str(v).lower() not in [c[0] for c in p["choices"]]:
+            out.append(f"{where}: '{e['label']}': {p['label']} is one of {', '.join(c[0] for c in p['choices'])}")
+        elif p["kind"] == "prompt" and v and v not in (data.get("prompts") or {}):
+            out.append(f"{where}: no prompt {v!r}")
+    return out
+
+
+def _phase_steps_problems(steps, where, data, in_event=True) -> list[str]:
+    """Phase-only steps where they can't work: "For each" below the top of an event, phase steps in the turn block."""
+    import rules_engine
+    out = []
+
+    def walk(n, top):
+        if isinstance(n, list):
+            for x in n:
+                walk(x, top)
+        elif isinstance(n, dict):
+            t = n.get("type")
+            if t == "for_each" and not (in_event and top):
+                out.append(f"{where}: “For each” goes at the top of an event")
+            elif t in rules_engine.PHASE_STEPS and t != "for_each" and not in_event:
+                out.append(f"{where}: {t} only works in the phase's events")
+            if t == "for_each" and n.get("of", "characters") not in ("characters", "places"):
+                out.append(f"{where}: “For each” is of characters or places")
+            if t == "use_action" and n.get("action") not in (data.get("actions") or {}):
+                out.append(f"{where}: no action {n.get('action')!r}")
+            for k, v in n.items():
+                if k != "type":
+                    walk(v, False)
+    for x in steps:
+        walk(x, True)
+    return out
 
 
 def validate_steps(hs, where, data, per_character=False, place=False) -> list[str]:
@@ -301,7 +462,7 @@ def allows(phase, action) -> bool:
     names = {aid} | {"#" + t for t in tags}
     if names & set(phase["deny"]):
         return False
-    return not phase["allow"] or bool(names & set(phase["allow"]))
+    return phase["allow"] is None or bool(names & set(phase["allow"]))
 
 
 # ----------------------------------------------------------------------
@@ -365,20 +526,94 @@ class PhaseMixin:
         return d["comment"] if isinstance(d["comment"], str) else COMMENT_TEXT
 
     def with_orders(self, name, gm_input) -> str:
-        """What you said, plus why the chooser sent `name`: they should act on it; and the phase's hints."""
+        """What you said, plus why the chooser sent `name`: they should act on it; and the phase's hints.
+        With the option story_results, it starts with what happened since their last turn."""
+        import utils
+        happened = utils.what_happened(self.agent.read_active_scene(), name) \
+            if utils.STORY_RESULTS and self.turn_part("happened", name) else ""
+        if happened:
+            gm_input = f"What just happened: {happened}\n\n{gm_input}".strip()
         d, st = self.phase_now()
+        pid = self.turn_prompt_id(name)
+        own = []
         if d and name == self._phase_current_name(st) and not st.get("choosing") and not st.get("decided"):
             from threats import Threats
             board = self.board_for(name)
             warn = Threats(self.ruleset, name, self.state_for).now(board) if board else ""
             for text in ([warn] if warn else []) + self.phase_hints(d, name):
                 gm_input = f"{gm_input}\n\n({text})".strip()
+            own = self.phase_blocks(d, name)                   # the turn prompt's own blocks
+        elif pid != "turn" and (not d or pid != d.get("prompt")):
+            own = self.phase_blocks({"prompt": pid}, name)     # a card's prompt ("Use another prompt"): its blocks too
+        for text in self.prompt_lines(name, pid, own):         # with the cards' lines, in the prompt's order
+            gm_input = f"{gm_input}\n\n{text}".strip()
         w = st.get("why") if d else None
         if not w or name != self._phase_current_name(st) or st.get("choosing"):
             return gm_input
         line = (f"(You chose to go yourself now, because: “{w['why']}” Do that.)" if w["by"] == name else
                 f"(Your orders from {w['by']}: “{w['why']}” Choose the action, and what to do with it, that carry this out.)")
         return f"{gm_input}\n\n{line}".strip()
+
+    def phase_blocks(self, d, name) -> list[str]:
+        """The blocks of the phase's turn prompt ("prompt"), for `name` now: those whose "if" holds, values worked out."""
+        pid = self.turn_prompt_id(name) if name in self.agent.character_names else d.get("prompt")
+        pid = pid if pid != "turn" else d.get("prompt")
+        p = (self.ruleset.data.get("prompts") or {}).get(pid) if pid else None
+        blocks = p.get("blocks") if isinstance(p, dict) and isinstance(p.get("blocks"), list) else []
+        return self._blocks_text(blocks, name)
+
+    def _blocks_text(self, blocks, name) -> list[str]:
+        from rules_engine import ActionContext, RuleError, _Missing, evaluate
+        from ruleset import Action
+        out, state, a = [], self.state_for(name) or {}, Action("block", {})
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            ctx = ActionContext(self.ruleset, a, name, state)
+            try:
+                if b.get("if") is not None and not evaluate(b["if"], ctx):
+                    continue
+                vals = b.get("values") if isinstance(b.get("values"), dict) else {}
+                for k, spec in vals.items():
+                    v = evaluate(spec, ctx)
+                    ctx.vars[k] = "" if v is None or v is False else v
+                if any(m.strip() in vals and ctx.vars.get(m.strip()) in ("", 0) for m in re.findall(r"\{([^{}]+)\}", str(b.get("text") or ""))):
+                    continue                       # a value it shows is empty: nothing to say
+                text = str(ctx.render(str(b.get("text") or ""))).strip()
+            except (RuleError, _Missing, ValueError, TypeError, KeyError, ZeroDivisionError) as e:
+                console.print(f"[yellow]Prompt block for {escape(name)}: {escape(str(e))}[/yellow]")
+                continue
+            if text:
+                out.append(text)
+        return out
+
+    def phase_values(self) -> dict | None:
+        """The running phase as formulas read it (phase.*), or None. turn / turns: this round's turns, counted
+        so far / in all (as far as can be told now; 0 in a free order); last_round, last_turn: true or false."""
+        d, st = self.phase_now()
+        if not d or getattr(self, "_phase_valuing", False):
+            return None
+        self._phase_valuing = True
+        try:
+            rnd, rounds = st.get("round", 1), d["rounds"]
+            turn = turns = 0
+            if d["order"] == "alternate":
+                from rules_engine import value_of
+                from ruleset import Action
+                done = list(st.get("done") or [])
+                cur = self._phase_current_name(st)
+                ifs = [s.get("if") for s in d["stages"]] or [None]
+                fits = lambda n: any(c is None or value_of(self.ruleset, Action("order", {}), c, n, self.state_for(n) or {}) for c in ifs)   # noqa: E731
+                left = [n for n in self.in_play() if n not in done and any(self._on_side(d, self.state_for(n), s) for s in d["groups"]) and fits(n)]
+                turn = len(done) + (1 if cur and cur not in done else 0)
+                turns = len(done) + len(left)
+            elif st.get("order"):
+                turn, turns = st.get("index", 0) + 1, len(st["order"])
+            last_round = bool(rounds) and rnd >= rounds
+            return {"id": d["id"], "name": d["name"], "round": rnd, "rounds": rounds or 0, "last_round": last_round,
+                    "turn": turn, "turns": turns, "last_turn": last_round and turns > 0 and turn >= turns}
+        finally:
+            self._phase_valuing = False
 
     def phase_hints(self, d, name) -> list[str]:
         """The phase's hints that hold for `name` now."""
@@ -392,6 +627,19 @@ class PhaseMixin:
                 out.append(str(ActionContext(self.ruleset, a, name, state).render(str(h.get("text") or ""))).strip())
             except (RuleError, _Missing):
                 continue
+        if d.get("block"):                         # the new form: steps that "say" lines
+            import copy
+            from rules_engine import evaluate
+            ctx = ActionContext(self.ruleset, Action("block", {"name": d["name"]}), name, copy.deepcopy(state))
+            ctx.preview = True
+            board = self.board_for(name) if hasattr(self, "board_for") else None
+            if board is not None:
+                ctx._board = board
+            try:
+                evaluate({"type": "sequence", "steps": d["block"]}, ctx)
+                out += [str(x).strip() for x in ctx.said]
+            except (RuleError, _Missing, TypeError, KeyError, ZeroDivisionError) as e:
+                console.print(f"[yellow]{escape(d['name'])}, turn block: {escape(str(e))}[/yellow]")
         return [x for x in out if x]
 
     def phase_told(self, name=None) -> str | None:
@@ -415,12 +663,16 @@ class PhaseMixin:
             st["init"] = init
             return sorted(present, key=lambda n: (-init[n], present.index(n)))
         if d["order"] == "groups":
-            rank = {g: i for i, g in enumerate(d["groups"])}
+            rank = {g: i for i, sid in enumerate(d["groups"]) for g in d["members"].get(sid, [sid])}
             kind = lambda n: self.ruleset.category_of(self.state_for(n))   # noqa: E731
             return sorted(present, key=lambda n: (rank.get(kind(n), len(rank)), present.index(n)))
         return []
 
     # -- order "alternate": sides take turns, one character each ------------------
+    def _on_side(self, d, state, side) -> bool:
+        """Does this character's group belong to that side of the phase?"""
+        return self.ruleset.category_of(state) in d.get("members", {}).get(side, [side])
+
     def in_play(self) -> list[str]:
         """Who can take a turn: in the scene, and not a group entity with nobody left."""
         here = set(self.present_names())
@@ -434,7 +686,7 @@ class PhaseMixin:
         done, stages = set(st.get("done") or []), d["stages"] or [{}]
         stage = stages[min(st.get("stage", 0), len(stages) - 1)]
         ask = lambda spec, n: value_of(self.ruleset, Action("order", {}), spec, n, self.state_for(n) or {})   # noqa: E731
-        out = [n for n in self.in_play() if n not in done and self.ruleset.category_of(self.state_for(n)) == side
+        out = [n for n in self.in_play() if n not in done and self._on_side(d, self.state_for(n), side)
                and (stage.get("if") is None or ask(stage["if"], n))]
         if d["pick"] is not None:
             rank = {n: ask(d["pick"], n) for n in out}
@@ -452,7 +704,7 @@ class PhaseMixin:
         best = None
         for n in self.in_play():
             st = self.state_for(n) or {}
-            if self.ruleset.category_of(st) != side:
+            if not self._on_side(d, st, side):
                 continue
             v = value_of(self.ruleset, Action("order", {}), d["chooser"].get("who", 1), n, st)
             v = v if isinstance(v, (int, float)) else 0
@@ -486,7 +738,7 @@ class PhaseMixin:
         fits = lambda n: any(c is None or value_of(self.ruleset, Action("order", {}), c, n, self.state_for(n) or {}) for c in later)   # noqa: E731
         side, done = st.get("side"), set(st.get("done") or [])
         wait = [{"name": n, "via": None} for n in self.in_play() if n not in opts and n not in done
-                and self.ruleset.category_of(self.state_for(n)) == side and fits(n)]
+                and self._on_side(d, self.state_for(n), side) and fits(n)]
         for o in [*opts.values(), *wait]:
             o.update(label=o["name"], action=None)
         out = list(opts.values())
@@ -695,24 +947,47 @@ class PhaseMixin:
         self.agent.append_to_active_scene(f"**{line}**")
         console.print(f"[bold green]{escape(line)}[/bold green]")
 
-    def _check_lost(self, d, st) -> bool:
-        """A side has lost: the phase ends. True when it did."""
-        spec = d["victory"].get("lost")
+    def _check_lost(self, d, st, spec=None, mark=None) -> bool:
+        """A side has lost: the phase ends. True when it did. spec / mark: from the step "A side has lost"."""
+        spec = d["victory"].get("lost") if spec is None else spec
+        mark = bool(d["checkpoint"]) if mark is None else mark
         if spec is None or d["order"] not in ("groups", "alternate"):
             return False
         lost = [g for g in d["groups"] if self._side_value(spec, g) is True]
         left = [g for g in d["groups"] if g not in lost]
         if not lost or len(left) > 1:
             return False
-        if d["checkpoint"]:                  # who won opens the next checkpoint: never lost in a summary
-            self.mark_checkpoint()
+        if mark:                             # who won opens the next checkpoint: never lost in a summary
+            self._checkpoint_once()
         self._announce(f"{self.ruleset.category_name(left[0])} wins: {', '.join(map(self.ruleset.category_name, lost))} "
                        f"{'has' if len(lost) == 1 else 'have'} lost." if left else "Everyone has lost: a draw.")
         self._phase_end(d, st, marked=True)
         return True
 
-    def _score(self, d):
-        spec = d["victory"].get("score")
+    def _score_spec(self, d):
+        """What a side scores: the old "victory", or the first "Declare the winner" step in the events."""
+        if d["victory"].get("score") is not None:
+            return d["victory"]["score"]
+
+        def find(n):
+            if isinstance(n, list):
+                return next((x for x in map(find, n) if x is not None), None)
+            if isinstance(n, dict):
+                if n.get("type") == "declare_winner":
+                    return n.get("score")
+                return next((x for x in map(find, n.values()) if x is not None), None)
+            return None
+        return find(list(d["events"].values()))
+
+    def _checkpoint_once(self):
+        """A new checkpoint, unless this undo step already started one."""
+        txn = self.journal.current
+        if txn is not None and txn.meta.get("checkpoint"):
+            return
+        self.mark_checkpoint()
+
+    def _score(self, d, spec=None):
+        spec = d["victory"].get("score") if spec is None else spec
         if spec is None or d["order"] not in ("groups", "alternate"):
             return
         pts = {g: self._side_value(spec, g) for g in d["groups"]}
@@ -759,7 +1034,8 @@ class PhaseMixin:
         self.save_phase(st)
         self.agent.append_to_active_scene(f"*— {d['name']} —*")
         console.print(f"[bold cyan]Phase: {escape(d['name'])}[/bold cyan]")
-        self._run_hooks(d, st, "phase_start")
+        if self._run_hooks(d, st, "phase_start"):
+            return
         self._round_begin(d, st, first=True)
 
     def _round_begin(self, d, st, first=False):
@@ -771,7 +1047,9 @@ class PhaseMixin:
             if d["order"] == "initiative":
                 console.print("[cyan]Initiative: " + ", ".join(f"{escape(n)} {st['init'][n]:g}" for n in st["order"]) + "[/cyan]")
         self.save_phase(st)
-        self._run_hooks(d, st, "round_start")
+        if self._run_hooks(d, st, "round_start"):
+            return
+        self.card_events("round_start")              # conditions' and traits' own steps (modifiers.py)
         if st["order"]:
             self._set_active(st["order"][0])
 
@@ -791,6 +1069,7 @@ class PhaseMixin:
         return True
 
     def _phase_end(self, d, st, go_next=True, marked=False):
+        st["ending"] = True                  # ("A side has lost" does nothing now)
         self._run_hooks(d, st, "phase_end")
         if d["checkpoint"] and not marked:   # ("round": the last one ends with the phase)
             self.mark_checkpoint()
@@ -818,7 +1097,9 @@ class PhaseMixin:
         return True
 
     def _round_end(self, d, st):
-        self._run_hooks(d, st, "round_end")
+        if self._run_hooks(d, st, "round_end"):
+            return
+        self.card_events("round_end")
         last = d["rounds"] and st["round"] >= d["rounds"]
         if d["checkpoint"] == "round" or (d["checkpoint"] and last):
             self.mark_checkpoint()
@@ -844,7 +1125,8 @@ class PhaseMixin:
         d, st = self.phase_now()
         if not d:
             return
-        self._run_hooks(d, st, "turn_end", who=speaker)
+        if self._run_hooks(d, st, "turn_end", who=speaker):
+            return
         d, st = self.phase_now()             # a hook may have changed it
         if d and self._check_lost(d, st):
             return
@@ -920,8 +1202,92 @@ class PhaseMixin:
                 self._set_active(cur)
 
     # -- hooks ---------------------------------------------------------------
-    def _run_hooks(self, d, st, event, who=None):
+    def _run_hooks(self, d, st, event, who=None) -> bool:
+        """The old hooks, then the event's steps. True: a step ended the phase."""
         self.run_steps(d, st, d["hooks"].get(event) or [], who=who, event=event)
+        return self._run_events(d, st, event, who)
+
+    # -- a phase's events, built from steps ("events": {moment: [steps]}) ---------------
+    def _run_events(self, d, st, event, who=None) -> bool:
+        steps = d["events"].get(event) or []
+        actor = who if event in ("turn_start", "turn_end") else None
+        batch = []
+        for step in steps + [None]:
+            if step is not None and step.get("type") != "for_each":
+                batch.append(step)
+                continue
+            if batch and self._run_rule_steps(d, st, batch, actor):
+                return True
+            batch = []
+            if step is None:
+                break
+            for name, place in self._each_of(step, actor):
+                if self._run_rule_steps(d, st, step.get("steps") or [], name, place):
+                    return True
+        return False
+
+    def _each_of(self, step, actor):
+        """(actor, place) for each run of a "For each" step."""
+        from rules_engine import value_of
+        from ruleset import Action
+        fits = lambda name: step.get("if") is None or bool(value_of(   # noqa: E731
+            self.ruleset, Action("for_each", {}), step["if"], name or "", (self.state_for(name) or {}) if name else {}))
+        if step.get("of") == "places":
+            out = []
+            for pid in (self.place_ids() if hasattr(self, "place_ids") else []):
+                saved, self._hook_place = getattr(self, "_hook_place", None), pid
+                try:
+                    if fits(actor):
+                        out.append((actor, pid))
+                finally:
+                    self._hook_place = saved
+            return out
+        here = set(self.present_names())
+        group = step.get("group")
+        return [(n, None) for n in self.agent.character_names if n in here
+                and (not group or self.ruleset.category_of(self.state_for(n)) == group) and fits(n)]
+
+    def _run_rule_steps(self, d, st, steps, name, place=None) -> bool:
+        """Steps run like an action's (name: the actor, or nobody), then the phase's own steps they asked for."""
+        from ruleset import Action
+        act = Action(f"phase:{d['id']}", {"name": d["name"], "target": "none", "resolve": {"type": "sequence", "steps": steps}})
+        act._ruleset = self.ruleset
+        saved = getattr(self, "_hook_place", None)
+        if place:
+            self._hook_place = place
+        try:
+            result = self.resolve_and_record(name or "", {"_action": act, "action": act.id, "target": "", "args": {}, "_quiet": True})
+            for e in (result.effects if result else []):
+                if e.get("kind") == "phase" and self._phase_step(d, st, e):
+                    return True
+        finally:
+            self._hook_place = saved
+        return False
+
+    def _phase_step(self, d, st, e) -> bool:
+        """One of the phase's own steps (rules_engine.PHASE_STEPS). True: it ended the phase."""
+        t = e["step"]
+        if t == "write" and e.get("text"):
+            self.agent.append_to_active_scene(f"*{e['text']}*")
+            console.print(f"[cyan]{escape(e['text'])}[/cyan]")
+        elif t == "checkpoint":
+            self._checkpoint_once()
+        elif t == "declare_winner" and d["order"] in ("groups", "alternate"):
+            self._score(d, e["score"])
+        elif t == "end_if_lost" and not st.get("ending"):
+            return self._check_lost(d, st, e["lost"], e["checkpoint"])
+        elif t == "spawn":
+            try:
+                n = int(e["count"])
+            except (TypeError, ValueError):
+                raise PhaseError(f"spawn: how many? ({e['count']!r})")
+            where = getattr(self, "_hook_place", None) or (self.load_map().get("positions") or {}).get(e["actor"]) \
+                or self.focus_place(self.load_map())
+            if e["what"].strip():
+                self.spawn_at(e["what"], n, where)
+        elif t == "use_action":
+            self._hook_action({"action": e["action"], "against": e.get("against")}, e["actor"])
+        return False
 
     def run_steps(self, d, st, steps, who=None, event="", place=None):
         """Run steps (a phase's hooks, a place's events). `who`: the character they're about
@@ -1162,8 +1528,9 @@ class PhaseMixin:
                 bits.append("Turn order: " + ", ".join(f"{n} (now)" if n == cur else n for n in order))
             if speaker and speaker == cur and not st.get("choosing"):
                 bits.append(f"It is {speaker}'s turn.")
-        if d["victory"].get("score") is not None and d["order"] in ("groups", "alternate"):
-            pts = {g: self._side_value(d["victory"]["score"], g) for g in d["groups"]}
+        score = self._score_spec(d)
+        if score is not None and d["order"] in ("groups", "alternate"):
+            pts = {g: self._side_value(score, g) for g in d["groups"]}
             bits.append("Score so far: " + ", ".join(f"{self.ruleset.category_name(g)} {v if isinstance(v, (int, float)) else 0:g}" for g, v in pts.items()))
         return "\n" + "\n".join(bits) + "\n"
 

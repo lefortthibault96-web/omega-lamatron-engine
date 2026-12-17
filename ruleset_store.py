@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from ruleset import PACK_FORMAT, Ruleset
+from ruleset import FREEFORM_ID, FREEFORM_RULES, PACK_FORMAT, Ruleset, freeform_pack
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 HISTORY_KEEP = 20
@@ -18,6 +18,9 @@ class StoreError(Exception):
     pass
 
 
+BUILTIN_MSG = "Freeform is built in (play without a ruleset): it can't be changed or deleted. Make a new ruleset from a copy of it instead."
+
+
 def _folder(rulesets_dir: Path, rid: str) -> Path:
     if not ID_RE.match(rid or ""):
         raise StoreError("Ruleset ids use lowercase letters, digits, - and _ (e.g. my-game).")
@@ -25,6 +28,10 @@ def _folder(rulesets_dir: Path, rid: str) -> Path:
 
 
 def read_pack(rulesets_dir: Path, rid: str) -> dict:
+    if rid == FREEFORM_ID:                 # built in: no folder, read-only in the editor
+        data = freeform_pack()
+        return {"id": rid, "data": data, "raw": json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                "rules_md": FREEFORM_RULES + "\n", "problems": [], "builtin": True}
     folder = _folder(rulesets_dir, rid)
     path = folder / "ruleset.json"
     if not path.exists():
@@ -56,6 +63,8 @@ def check(data, folder: Path | None = None) -> list[str]:
 
 def save_pack(rulesets_dir: Path, rid: str, data: dict, rules_md: str | None,
               force: bool = False) -> dict:
+    if rid == FREEFORM_ID:
+        raise StoreError(BUILTIN_MSG)
     folder = _folder(rulesets_dir, rid)
     if not isinstance(data, dict):
         raise StoreError("The pack must be a JSON object.")
@@ -96,6 +105,8 @@ def save_pack(rulesets_dir: Path, rid: str, data: dict, rules_md: str | None,
 
 
 def create_pack(rulesets_dir: Path, rid: str, name: str, copy_from: str | None = None) -> dict:
+    if rid == FREEFORM_ID:
+        raise StoreError("\"freeform\" is the built-in way to play without a ruleset: pick another id.")
     folder = _folder(rulesets_dir, rid)
     if folder.exists():
         raise StoreError(f"A ruleset called {rid!r} already exists.")
@@ -119,10 +130,9 @@ def create_pack(rulesets_dir: Path, rid: str, name: str, copy_from: str | None =
 
 def delete_pack(rulesets_dir: Path, rid: str) -> None:
     """Delete a ruleset for good: its folder is erased."""
+    if rid == FREEFORM_ID:
+        raise StoreError(BUILTIN_MSG)
     folder = _folder(rulesets_dir, rid)
     if not (folder / "ruleset.json").exists():
         raise StoreError(f"There's no ruleset called {rid!r}.")
-    others = [p.name for p in rulesets_dir.iterdir() if p.is_dir() and p.name != rid and (p / "ruleset.json").exists()]
-    if not others:
-        raise StoreError("That's the only ruleset: make another one before deleting it.")
     shutil.rmtree(folder)

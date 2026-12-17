@@ -407,6 +407,8 @@ def _viewers(viewer):
 
 
 RESULTS_IN_SCENE = False        # the ruleset's option "results_in_scene" (set when it's loaded)
+STORY_RESULTS = False           # the ruleset's option "story_results": rolls are read as their story lines only
+STORY_MARK = "📖 "               # a story line under a roll (rules_engine "story" step)
 
 
 def result_text(lines) -> str:
@@ -415,14 +417,48 @@ def result_text(lines) -> str:
     first = lines[0][1:].strip()
     out = re.search(r"→ \*\*(.+?)\*\*\s*$", first)
     head = re.split(r": |→ \*\*", first, maxsplit=1)[0].strip()
-    notes = [x.strip() for x in lines[1:]]
+    notes = [x.strip().removeprefix(STORY_MARK) for x in lines[1:]]
     notes = [n for n in notes if " → " not in n and not re.search(r": [+−]\S+$", n) and not n.endswith("acts next")]
     if not out and not notes:
         return ""
     return f"({head}: " + ". ".join(([out.group(1)] if out else []) + notes) + ")"
 
 
-def strip_mechanics(text: str, viewer=None) -> str:
+def story_text(lines) -> str:
+    """A roll as its story lines only ("Red Fodder charges at Blue Chaff. Blue Chaff flees."): no dice, no
+    numbers. A roll without any says its outcome ("Red Fodder — Charge → Blue Chaff: Blue Chaff runs")."""
+    said = [x.strip().removeprefix(STORY_MARK).strip() for x in lines[1:] if x.strip().startswith(STORY_MARK)]
+    if said:
+        return " ".join(s if s[-1:] in ".!?…" else s + "." for s in said if s)
+    first = lines[0][1:].strip()
+    out = re.search(r"→ \*\*(.+?)\*\*\s*$", first)
+    head = re.split(r": |→ \*\*", first, maxsplit=1)[0].strip()
+    return f"{head}: {out.group(1)}." if out else ""
+
+
+def _last_turn(rows, name) -> int:
+    """The row where `name` last spoke or rolled, or where the current checkpoint starts if that's later
+    (older rolls are in the scene as it is, or its summaries). -1: neither."""
+    low = name.lower()
+    for i in range(len(rows) - 1, -1, -1):
+        r = strip_seen(rows[i]) if seen_by(rows[i]) is not None else rows[i]
+        rl = r.lower()
+        if rl.startswith(low + " :") or rl.startswith(low + ":") or rl.startswith(f"🎲 {low} —") or rl.startswith("# checkpoint"):
+            return i
+    return -1
+
+
+def what_happened(text: str, name: str) -> str:
+    """With STORY_RESULTS: the story of the rolls since `name`'s last turn, as they saw them (what goes
+    in "The GM says" instead of the scene)."""
+    if not STORY_RESULTS or not text or not name:
+        return ""
+    got = []
+    strip_mechanics(text, [name], story_cut=name, collect=got)
+    return " ".join(got)
+
+
+def strip_mechanics(text: str, viewer=None, story_cut=None, collect=None) -> str:
     """
     Remove the technical lines from scene text before an LLM reads it:
     roll lines (🎲 …) and their indented effect lines, pictures (🖼 caption + ![[file]]),
@@ -435,15 +471,31 @@ def strip_mechanics(text: str, viewer=None) -> str:
     The marks themselves never reach the LLM.
     With RESULTS_IN_SCENE, a roll line becomes its result in plain words (for whoever saw the
     line before it: a roll has no mark of its own).
+    With STORY_RESULTS, a roll becomes its story lines only (story_text). story_cut (a name): the rolls
+    since their last turn are left out (they're told in "The GM says", see what_happened); with
+    collect (a list) their stories go there.
     """
     if not text:
         return text
     viewers = _viewers(viewer)
     out, in_roll, hidden = [], False, False
     rows = text.splitlines()
+    cut = _last_turn(rows, story_cut) if STORY_RESULTS and story_cut else None
     for i, line in enumerate(rows):
         if line.startswith("🎲"):
             in_roll = True
+            if STORY_RESULTS:
+                if not hidden:
+                    end = i + 1
+                    while end < len(rows) and rows[end].startswith("   ") and rows[end].strip():
+                        end += 1
+                    said = story_text(rows[i:end])
+                    if said and cut is not None and i > cut:
+                        if collect is not None:
+                            collect.append(said)
+                    elif said and collect is None:
+                        out.append(f"({said})")
+                continue
             if RESULTS_IN_SCENE and not hidden:
                 end = i + 1
                 while end < len(rows) and rows[end].startswith("   ") and rows[end].strip():

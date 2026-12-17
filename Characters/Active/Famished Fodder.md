@@ -16,11 +16,13 @@ turnip28:
   range: 18
   command: 0
   leash: 0
-  weapon: black powder
+  weapon: ''
   commander: ''
   conditions: []
   traits: [coherency, follower, safety_in_numbers]
   follow: ''
+  items:
+    Black Powder Weapons: {item: black_powder, equipped: true}
 battle: long_march
 battle_unit: 11
 ---

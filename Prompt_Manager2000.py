@@ -149,18 +149,18 @@ class PromptManager:
     @staticmethod
     def shared_system(system_prompt: str, character_instructions: str,
                       submode_instructions: str, rules_text: str = "") -> str:
-        parts = [
-            system_prompt.strip(),
-            "### Character Instructions\n" + character_instructions.strip(),
-        ]
+        parts = [system_prompt.strip()] if (system_prompt or "").strip() else []
+        if (character_instructions or "").strip():         # (a part switched off on the Prompts page is "")
+            parts.append("### Character Instructions\n" + character_instructions.strip())
         if rules_text and rules_text.strip():
             parts.append("### Game rules\n" + rules_text.strip())
-        parts.append("### Submode Instructions\n" + (submode_instructions or "").strip())
+        if (submode_instructions or "").strip():
+            parts.append("### Submode Instructions\n" + submode_instructions.strip())
         return "\n\n".join(parts)
 
     @staticmethod
     def scene_block(scene_text: str) -> str:
-        return f"Here is the scene so far:\n{scene_text}\n\n"
+        return f"Here is the scene so far:\n{scene_text}\n\n" if scene_text is not None else ""
 
     @staticmethod
     def state_block(scene_state: str) -> str:
@@ -168,7 +168,7 @@ class PromptManager:
 
     @staticmethod
     def character_block(speaker_name: str, character_sheet: str) -> str:
-        return f"### Your character: {speaker_name}\n{character_sheet}\n\n"
+        return f"### Your character: {speaker_name}\n{character_sheet}\n\n" if character_sheet is not None else ""
 
     def build_single_character_messages(
         self,

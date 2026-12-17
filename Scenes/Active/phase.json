@@ -1,6 +1,6 @@
 {
- "id": "opening",
- "round": 1,
+ "id": "battle",
+ "round": 3,
  "order": [
   "King Henry The Magnificent"
  ],
@@ -14,7 +14,7 @@
  "stage": 0,
  "side": "blue",
  "finished": null,
- "choosing": true,
+ "choosing": false,
  "told": null,
  "why": null,
  "decided": null,

@@ -4,8 +4,8 @@ copy_of: Toady
 profile: toady
 turnip28:
   category: red
-  models: 1
-  panic: 0
+  models: 0
+  panic: 1
   move: 6
   attacks: 1
   inaccuracy: 5
@@ -16,11 +16,13 @@ turnip28:
   range: 6
   command: 3
   leash: 0
-  weapon: pistols
+  weapon: ''
   commander: ''
   conditions: []
   traits: [officer, snob]
   follow: ''
+  items:
+    Pistols and Sabres: {item: pistols_sabres, equipped: true}
 battle: long_march
 battle_unit: 2
 ---

@@ -41,6 +41,9 @@ PARTS = [
     ("gm", "What you said", "user", "the message box"),
 ]
 PART_IDS = [p[0] for p in PARTS]
+# the turn prompts (decide what to do, speak): the same parts, and "happened" (what happened since their last
+# turn, in "The GM says": the option story_results). The ruleset's "prompt_parts": {part: false} leaves one out.
+TURN_PARTS = [*PART_IDS, "happened"]
 COMMENT = {
     "name": "Comment",
     "parts": {"mode": False, "stats": False, "surroundings": False},
@@ -71,8 +74,23 @@ def validate(rs) -> list[str]:
             out.append(f"{w} must be an object")
             continue
         parts = p.get("parts")
-        if parts is not None and (not isinstance(parts, dict) or any(k not in PART_IDS or not isinstance(v, bool) for k, v in parts.items())):
-            out.append(f"{w}: parts must be true/false for {', '.join(PART_IDS)}")
+        if parts is not None and (not isinstance(parts, dict) or any(k not in TURN_PARTS or not isinstance(v, bool) for k, v in parts.items())):
+            out.append(f"{w}: parts must be true/false for {', '.join(TURN_PARTS)}")
+        blocks = p.get("blocks")
+        if blocks is not None and (not isinstance(blocks, list) or not all(isinstance(b, dict) and isinstance(b.get("text"), str) for b in blocks)):
+            out.append(f"{w}: blocks must be a list of {{if, text, values}}")
+        for i, b in enumerate(blocks if isinstance(blocks, list) else []):
+            if not isinstance(b, dict):
+                continue
+            if b.get("if") is not None:
+                rs._validate_spec(b["if"], f"{w}, block {i + 1}", out)
+            vals = b.get("values")
+            if vals is not None and not isinstance(vals, dict):
+                out.append(f"{w}, block {i + 1}: values must be name → calculation")
+            for k, v in (vals or {}).items() if isinstance(vals, dict) else ():
+                if not re.fullmatch(r"[A-Za-z_]\w*", str(k)):
+                    out.append(f"{w}, block {i + 1}: value name {k!r} must be one word")
+                rs._validate_spec(v, f"{w}, block {i + 1}, value {k}", out)
         for k in ("text", "result", "waiting"):
             if p.get(k) is not None and not isinstance(p[k], str) and not (k == "waiting" and p[k] is False):
                 out.append(f"{w}: {k} must be text")
@@ -96,6 +114,53 @@ def validate(rs) -> list[str]:
 
 
 class PromptsMixin:
+    def turn_prompt_id(self, name=None) -> str:
+        """The prompt that builds `name`'s turns: a card's "Use another prompt", else the running phase's
+        "prompt", else "turn" (the usual one)."""
+        if name and getattr(self, "ruleset", None) is not None and name in self.agent.character_names:
+            from rules_engine import used_prompt
+            u = used_prompt(self.ruleset, name, self.state_for(name))
+            if u and u in (self.ruleset.data.get("prompts") or {}):
+                return u
+        d = self.phase_now()[0] if hasattr(self, "phase_now") else None
+        return d["prompt"] if d and d.get("prompt") else "turn"
+
+    def prompt_order(self, pid) -> list:
+        """The order a prompt's own text ("self") and the cards' lines go in (drag to order on the Prompts page)."""
+        if pid == "turn":
+            o = self.ruleset.data.get("turn_order")
+        else:
+            p = (self.ruleset.data.get("prompts") or {}).get(pid)
+            o = p.get("order") if isinstance(p, dict) else None
+        return [x for x in o if isinstance(x, str)] if isinstance(o, list) else []
+
+    def prompt_lines(self, name, pid, own) -> list[str]:
+        """The prompt's own text (`own`, a list of texts) and the cards' lines for `name`, in the prompt's order:
+        those it doesn't list come after its own text, in sheet order."""
+        from rules_engine import card_lines
+        cards = card_lines(self.ruleset, name, self.state_for(name), pid) if name in self.agent.character_names else []
+        if not cards:
+            return list(own)
+        order = self.prompt_order(pid)
+        if "self" not in order:
+            order = ["self", *order]
+        pos = {k: i for i, k in enumerate(order)}
+        items = [(pos["self"], 0, t) for t in own]
+        for j, (k, t) in enumerate(cards):
+            items.append((pos.get(k, pos["self"]), 1 + j, t))
+        items.sort(key=lambda x: (x[0], x[1]))
+        return [t for _, _, t in items]
+
+    def turn_part(self, k, name=None) -> bool:
+        """Is this part in the turn prompts (decide, speak)? The prompt that builds `name`'s turns ("parts")
+        says first; then the ruleset's "prompt_parts"; on by default."""
+        pid = self.turn_prompt_id(name)
+        p = (self.ruleset.data.get("prompts") or {}).get(pid) if pid != "turn" else None
+        if isinstance(p, dict) and isinstance(p.get("parts"), dict) and k in p["parts"]:
+            return p["parts"][k] is not False
+        pp = self.ruleset.data.get("prompt_parts") if isinstance(self.ruleset.data.get("prompt_parts"), dict) else {}
+        return pp.get(k, True) is not False
+
     def custom_prompt(self, pid) -> dict:
         p = (self.ruleset.data.get("prompts") or {}).get(pid) if isinstance(self.ruleset.data.get("prompts"), dict) else None
         p = p if isinstance(p, dict) else BUILT_IN.get(pid) or {}
@@ -174,11 +239,12 @@ class PromptsMixin:
         add("scene_state", "### Scene state\n" + (self.scene_state_text() + self.phase_status_text(name) + self.place_status_text(name)).strip())
         sheet = self.sheet_for(name)
         if sheet is not None:
-            add("description", f"### Your character: {name}\n" + sheet.body.strip())
-            add("stats", f"### Your current stats ({self.ruleset.name})\n" + self.prompt_state(self.state_for(name), name))
+            add("description", f"### Your character: {name}\n" + self.prompt_description(name, p["id"]))
+            add("stats", f"### Your current stats ({self.ruleset.name})\n" + self.prompt_state(self.state_for(name), name, p["id"]))
             add("memories", self.memory_prompt_text(name))
         around = self.battle_surroundings(name) if use("surroundings") and self.battle_for(name) else []
-        add("surroundings", "### Around you (battle map; north is up)\n" + "\n".join(f"- {a}" for a in around) if around else "")
+        import wording
+        add("surroundings", f"### {wording.say(self.ruleset, 'around_heading_short')}\n" + "\n".join(f"- {a}" for a in around) if around else "")
         add("gm", f"The GM says:\n{gm_input.strip()}" if gm_input.strip() else "")
 
         def block(title, lines):
@@ -193,6 +259,8 @@ class PromptsMixin:
         text = re.sub(r"\{(\w+)\}", lambda m: str(words[m.group(1)]) if m.group(1) in words else m.group(0), p["text"]).strip()
         if options is not None and "{options}" not in p["text"]:
             text += "\n\n" + listed
+        if sheet is not None:                          # the cards' own lines, in the prompt's order
+            text = "\n\n".join(x for x in self.prompt_lines(name, p["id"], [text]) if x)
         out.append(("user", p["name"], "the ruleset's prompt", text))
         if options is not None:
             out.append(("user", "Turn instructions", "built in",

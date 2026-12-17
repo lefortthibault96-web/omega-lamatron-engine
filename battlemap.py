@@ -174,6 +174,13 @@ def covers(o, x, y) -> bool:
     return o["x"] <= x < o["x"] + o["w"] and o["y"] <= y < o["y"] + o["h"]
 
 
+def around_steps(rs):
+    """The ruleset's own "Around you" steps ("battlemap": {"around": {"steps": […]}}), or None."""
+    bm = rs.data.get("battlemap") if rs is not None and isinstance(rs.data.get("battlemap"), dict) else {}
+    a = bm.get("around")
+    return a.get("steps") if isinstance(a, dict) and isinstance(a.get("steps"), (list, dict)) else None
+
+
 def areas_at(bm, x, y) -> list:
     return [o for o in bm.get("objects") or [] if covers(o, x, y)]
 
@@ -526,7 +533,8 @@ class BattleMixin:
         rs = self.ruleset
         gd = U.group_of(rs, state)
         return {"group": gd, "count": U.count_of(gd, state) if gd else 1,
-                "side": rs.category_of(state) if rs.categories else None,
+                "side": rs.side_of_group(rs.category_of(state)) if rs.categories else None,   # allies share one
+                "kind": rs.category_of(state) if rs.categories else None,
                 "traits": tuple(str(t).lower() for t in (state or {}).get("traits") or [])}
 
     def unit_infos(self, names) -> dict:
@@ -564,7 +572,17 @@ class BattleMixin:
             return None
         board, cap = U.Board(bm, self._battle_cache[2][self.battle_key(name)], self.unit_reader), self.capture_rule()
         board.cap = cap if cap and cap.get("when") == "move" else None
+        self._dress_board(board)
         return board
+
+    def _dress_board(self, board):
+        """The ruleset's bad ground and words, for what the board writes."""
+        import goals
+        import wording
+        rs = self.ruleset
+        a = goals.avoiding(rs)
+        board.avoid_trait = a["trait"] if a else "dangerous"
+        board.say = lambda key, **v: wording.say(rs, key, **v)
 
     def capture_rule(self) -> dict | None:
         cfg = self.ruleset.data.get("battlemap") if self.ruleset else None
@@ -651,13 +669,28 @@ class BattleMixin:
         return bm if bm["on"] and name in bm["tokens"] else None
 
     def battle_speed(self, name) -> int:
+        """Squares a move goes. "battlemap": {"speed": "move"} names the stat that says it (or is a
+        formula over the actor); a plain number is the speed of everyone without a "speed" stat."""
         st = self.state_for(name) or {}
-        v = st.get("speed")
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
-            return int(v)
         cfg = self.ruleset.data.get("battlemap") if isinstance(self.ruleset.data.get("battlemap"), dict) else {}
         s = cfg.get("speed")
-        return int(s) if isinstance(s, (int, float)) and not isinstance(s, bool) and s > 0 else DEFAULT_SPEED
+        num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None   # noqa: E731
+        if isinstance(s, str) and s.strip():            # a stat
+            v = num(st.get(s.strip()))
+            if v is None:
+                from rules_engine import value_of
+                from ruleset import Action
+                v = num(value_of(self.ruleset, Action("speed", {}), {"type": "get", "path": f"actor.{s.strip()}"}, name, st))
+            return int(v) if v is not None else DEFAULT_SPEED
+        if isinstance(s, dict):                          # a formula
+            from rules_engine import value_of
+            from ruleset import Action
+            v = num(value_of(self.ruleset, Action("speed", {}), s, name, st))
+            return int(v) if v is not None else DEFAULT_SPEED
+        v = num(st.get("speed"))
+        if v is not None:
+            return int(v)
+        return int(s) if num(s) is not None else DEFAULT_SPEED
 
     def battle_where(self, speaker, target) -> tuple[int, str] | None:
         """(distance, '3 squares north-east') from speaker to target, or None (no map, the
@@ -702,7 +735,12 @@ class BattleMixin:
         bm = self.battle_for(speaker)
         if not bm:
             return []
+        steps = around_steps(self.ruleset)
+        if steps is not None:                 # the ruleset's own: its "say" lines
+            return self._around_from_steps(speaker, steps)
         import action_table
+        import wording
+        say = lambda key, **v: wording.say(self.ruleset, key, **v)          # noqa: E731
         me = bm["tokens"][speaker]
         rows, foes = [], {}
         for n in list(bm["tokens"]) + [o["name"] for o in bm["objects"]]:
@@ -713,24 +751,44 @@ class BattleMixin:
             if o is None:
                 if not self._sight(bm, speaker, n):
                     continue
-                label = action_table.relation(self, speaker, n)
+                rel = action_table.relation(self, speaker, n)
+                label = say(rel) if rel in ("friend", "foe") else rel
+                if rel == "foe":
+                    foes[n] = None
             else:
                 g = G.grid_of(bm)
                 size = (f"{len(o['cells'])} {G.unit(g, len(o['cells']))}" if o.get("cells") and len(o["cells"]) > 1
                         else f"{o['w']}×{o['h']}" if not o.get("cells") and o["w"] * o["h"] > 1 else "")
-                label = ", ".join([o["kind"]] + ([size] if size else []) + [TRAIT_WORDS.get(t) or self.map_traits().get(t, t).lower() for t in o["traits"]]
-                                  + ([f"held by {self.ruleset.category_name(o['owner'])}"] if o.get("owner") else []))
+                label = ", ".join([o["kind"]] + ([size] if size else []) + [(say("trait_" + t) if t in TRAIT_WORDS else self.map_traits().get(t, t).lower()) for t in o["traits"]]
+                                  + ([say("held_by", side=self.ruleset.category_name(o['owner']))] if o.get("owner") else []))
             note = o["note"] if o and o["note"] else ""
             d, where = self._where(bm, speaker, n, area)
-            if o is None and label == "foe":
+            if n in foes:
                 foes[n] = d
             rows.append((d, n, label, where + (f" — {note}" if note else "")))
         close = min(foes.values(), default=None)           # (several when equally close)
-        label = lambda n, l: f"{l}, nearest enemy" if n in foes and foes[n] == close else l      # noqa: E731
-        rows = [(d, f"{n}{f' ({label(n, l)})' if l else ''}: {where}") for d, n, l, where in rows]
+        label = lambda n, l: say("nearest_enemy", label=l) if n in foes and foes[n] == close else l      # noqa: E731
+        rows = [(d, say("around_line", name=n, label=label(n, l), where=where) if l else say("around_line_plain", name=n, where=where))
+                for d, n, l, where in rows]
         inside = [o["name"] for o in areas_at(bm, *me)]
-        head = [f"You are in: {', '.join(inside)}"] if inside else []
+        head = [say("you_are_in", places=", ".join(inside))] if inside else []
         return head + [r for _, r in sorted(rows)]
+
+    def _around_from_steps(self, speaker, steps) -> list[str]:
+        import copy
+        from rules_engine import ActionContext, RuleError, _Missing, evaluate
+        from ruleset import Action
+        board = self.board_for(speaker)
+        if board is None:
+            return []
+        ctx = ActionContext(self.ruleset, Action("around", {}), speaker, copy.deepcopy(self.state_for(speaker)))
+        ctx._board, ctx.preview = board, True
+        try:
+            evaluate({"type": "sequence", "steps": steps} if isinstance(steps, list) else steps, ctx)
+        except (RuleError, _Missing, TypeError, KeyError, ZeroDivisionError) as e:
+            return [f"(Around you: {e})"]
+        self._around_noted = (speaker, set(getattr(ctx, "card_noted", ()) or ()))   # objects a map card added to
+        return [x for x in ctx.said if x]
 
     def goal_choices(self, speaker, action, ch):
         """What `speaker` could be up to with this action's move (goals.py). Worked out once per
@@ -787,6 +845,7 @@ class BattleMixin:
             crossed = None
             if (infos.get(who) or {}).get("group") or mode == "cell":      # a group, or to a given cell
                 board = U.Board(bm, infos, self.unit_reader)
+                self._dress_board(board)
                 r = board.go(who, how, steps)
                 what = r["text"]
                 bm = board.bm

@@ -9,6 +9,8 @@ import re
 from pathlib import Path
 from rich.console import Console
 
+import catalog
+import modifiers
 import units
 
 console = Console()
@@ -17,19 +19,47 @@ PACK_FORMAT = "lamatron-ruleset"
 SUPPORTED_VERSIONS = {1}
 
 # Spec node types understood by rules_engine.py (the contract with the editor).
-SPEC_TYPES = {
-    "constant", "param", "get", "dice_roll", "math", "condition", "logic",
-    "if", "sequence", "set_var", "var", "modify", "add_condition",
-    "remove_condition", "table", "ask_dm", "outcome", "log", "text", "formula",
-    "modifier_total", "has", "item_stat", "wear", "disarm", "equip", "pick_up", "leave_table",
-    "dice_pool", "repeat", "board", "walk", "flee", "activate", "retarget", "ask_character", "can", "stop", "tell",
-}
+from catalog import SPEC_TYPES, check as catalog_check   # every step and value type (catalog.py)
 DISARM_DESTINATIONS = {"ground", "actor", "bag"}
 
 PARAM_SOURCES = {"llm", "dm", "sheet"}
 PARAM_TYPES = {"text", "number", "bool"}
 FIELD_TYPES = {"number", "text", "bool", "list", "map", "derived"}   # derived = calculated
 TARGET_MODES = {"none", "optional", "required"}
+
+# Freeform: the built-in "play without a ruleset" mode. It isn't a folder in Rulesets/:
+# it is always there, it's the default, and it can't be edited or deleted. It's also
+# what the game falls back to when a ruleset is missing or broken.
+FREEFORM_ID = "freeform"
+FREEFORM_RULES = ("There are no fixed stats. When your character tries something risky or uncertain, "
+                  "ask for a roll. The GM chooses the dice and decides what the result means. Higher is "
+                  "usually better. Most of the time, just talk and act without rolling.")
+FREEFORM_PACK = {
+    "format": PACK_FORMAT,
+    "version": 1,
+    "id": FREEFORM_ID,
+    "name": "Freeform",
+    "rules_file": "rules.md",
+    "sheet": {"fields": {}},
+    "actions": {
+        "roll": {
+            "name": "Ask for a roll",
+            "description": "Attempt something risky or uncertain. The GM picks the dice and decides what the result means.",
+            "target": "optional",
+            "params": {
+                "what": {"source": "llm", "description": "What you are attempting, in a few words"},
+                "formula": {"source": "dm", "type": "text", "label": "dice",
+                            "prompt": "Dice for {actor} \u2014 {what}?", "default": "1d20"},
+            },
+            "resolve": {"type": "dice_roll", "formula": {"type": "param", "name": "formula"}, "label": "{what}"},
+        }
+    },
+}
+
+
+def freeform_pack() -> dict:
+    """A fresh copy of the built-in Freeform pack (safe to change)."""
+    return json.loads(json.dumps(FREEFORM_PACK))
 
 
 def _self_refs(spec, out=None):
@@ -57,7 +87,7 @@ class RulesetError(Exception):
 #                   their action table instead.
 #   world_map       places, paths and who is where (off: the map is ignored, "Where" is just text)
 #   battle_map      grids, distances and moves (off: no battle map at all)
-OPTIONS = {"speak_after": False, "results_in_scene": False, "fast_decisions": False, "world_map": True, "battle_map": True}
+OPTIONS = {"speak_after": False, "results_in_scene": False, "story_results": False, "fast_decisions": False, "world_map": True, "battle_map": True}
 LEGACY_OPTIONS = {"reasoning"}          # an early name, ignored
 
 
@@ -105,10 +135,10 @@ class Ruleset:
         self.sheet_fields = sheet.get("fields", {}) or {}
         self.sheet_import = sheet.get("import", []) or []
 
-        self.conditions = data.get("conditions", {}) or {}
-        # Permanent features (Thick-skinned, Fragile…). Like conditions, they can
-        # carry "modifiers": {"damage_reduction": 1, "attack": -2, …}
-        self.traits = data.get("traits", {}) or {}
+        # Conditions come and go, traits stay. Both carry a list of typed "modifiers" (modifiers.py);
+        # the engine reads them through modifiers.runtime(), whichever form the file uses.
+        self.conditions = self._runtime_cards(data.get("conditions"))
+        self.traits = self._runtime_cards(data.get("traits"))
         self.tables = data.get("tables", {}) or {}
         self.actions = {aid: Action(aid, a) for aid, a in (data.get("actions", {}) or {}).items()}
         for a in self.actions.values():
@@ -121,13 +151,15 @@ class Ruleset:
         slots = data.get("slots") or {}
         self.slots = slots if isinstance(slots, dict) else {}
         its = data.get("items") or {}
-        self.items = its if isinstance(its, dict) else {}
+        self.items = {k: modifiers.runtime_item(v) for k, v in its.items()} if isinstance(its, dict) else {}
+        self._card_rules()
         # Rolls made automatically at the start of a character's turn:
         #   "turn_start": [{"kinds": ["mob"], "action": "charm_check", "against": "main"}]
         ts = data.get("turn_start") or []
         self.turn_start = [h for h in ts if isinstance(h, dict)] if isinstance(ts, list) else []
         cats = data.get("categories") or {}
         self.categories = cats if isinstance(cats, dict) else {}
+        self._sides = self._find_sides()
         opts = data.get("options") if isinstance(data.get("options"), dict) else {}
         self.options = {k: (opts[k] if isinstance(opts.get(k), bool) else d) for k, d in OPTIONS.items()}
         # Shared calculations, defined once and used by actions:
@@ -160,6 +192,8 @@ class Ruleset:
             p = folder / rules_file
             if p.exists():
                 self.rules_text = p.read_text(encoding="utf-8").strip()
+        if not self.rules_text and self.id == FREEFORM_ID:
+            self.rules_text = FREEFORM_RULES
 
     def auto_mod(self, key, is_stat) -> bool:
         """Do modifiers called `key` apply by themselves (see above)?"""
@@ -201,8 +235,48 @@ class Ruleset:
         return f if isinstance(f, str) and f.strip() else None
 
     def category_name(self, cat) -> str:
+        """A group's name; for a side of several groups ("red+red_reserve"), their names joined."""
         entry = self.categories.get(cat) if cat else None
+        if entry is None and isinstance(cat, str) and "+" in cat:
+            return " & ".join(self.category_name(c) for c in cat.split("+"))
         return (entry or {}).get("name") or cat or ""
+
+    # -- sides: a group and its allies ----------------------------------------
+    # "categories": {"red": {"allies": ["red_reserve"]}, ...}: allies are friends, everywhere
+    # (aim, targets, warnings, goals, objectives). Allies of allies are allies too. A side's
+    # key is its group's id when it has no allies, else its groups' ids joined with "+".
+    def _find_sides(self) -> dict:
+        order = list(self.categories)
+        parent = {g: g for g in order}
+
+        def root(g):
+            while parent[g] != g:
+                parent[g] = parent[parent[g]]
+                g = parent[g]
+            return g
+        for g, e in self.categories.items():
+            for a in (e.get("allies") if isinstance(e, dict) and isinstance(e.get("allies"), list) else []):
+                if a in parent and a != g:
+                    parent[root(a)] = root(g)
+        members = {}
+        for g in order:
+            members.setdefault(root(g), []).append(g)
+        return {g: "+".join(ms) for ms in members.values() for g in ms}
+
+    def side_of_group(self, group) -> str | None:
+        """The side a group plays on (see above); None without groups."""
+        if group is None:
+            return None
+        return self._sides.get(group, group)
+
+    def same_side(self, a, b) -> bool:
+        """Are these two groups friends (the same group, or allies)?"""
+        return a is not None and b is not None and (a == b or self.side_of_group(a) == self.side_of_group(b))
+
+    def allies_of(self, group) -> list[str]:
+        """The other groups on the same side, in the ruleset's order."""
+        side = self.side_of_group(group)
+        return [g for g in self.categories if g != group and self._sides.get(g) == side]
 
     @staticmethod
     def _for(entry_cats, category) -> bool:
@@ -235,6 +309,126 @@ class Ruleset:
         if self.items or self.slots:
             state.setdefault("items", {})
         return state
+
+    def _card_rules(self):
+        """What cards set and which actions they grant or forbid ("set" / "actions" modifiers):
+        set_names for the reads, and each action's requirement widened with the cards' say."""
+        self.set_names = set()
+        grants, forbids = {}, {}
+        for kind, cat in (("condition", self.conditions), ("trait", self.traits), ("wears", self.items)):
+            for cid, d in (cat or {}).items():
+                if not isinstance(d, dict):
+                    continue
+                self.set_names.update((d.get("sets") or {}).keys())
+                for r in d.get("action_rules") or []:
+                    for aid in r.get("grants") or []:
+                        grants.setdefault(aid, []).append((kind, cid, d.get("name") or cid))
+                    for aid in r.get("forbids") or []:
+                        forbids.setdefault(aid, []).append((kind, cid, d.get("name") or cid))
+        has = lambda k, c: {"type": "has", "target": "actor", "kind": k, "name": c}      # noqa: E731
+        for aid, a in self.actions.items():
+            self._target_rules(a)
+            a.requires, a.requires_text = a.raw.get("requires"), a.raw.get("requires_text", "")
+            gate, why = [], []
+            if aid in grants:
+                gate.append({"type": "logic", "op": "or", "args": [has(k, c) for k, c, _ in grants[aid]]})
+                why.append("to have " + " or ".join(n for _, _, n in grants[aid]))
+            for k, c, n in forbids.get(aid, []):
+                gate.append({"type": "logic", "op": "not", "args": [has(k, c)]})
+                why.append(f"not to have {n}")
+            if not gate:
+                continue
+            a.requires = {"type": "logic", "op": "and", "args": gate + ([a.requires] if a.requires is not None else [])}
+            if not a.requires_text:
+                a.requires_text = ", ".join(why)
+
+    @staticmethod
+    def _target_rules(a):
+        """Who it's aimed at and how far, written as conditions in "Only available when" (requires):
+        target_is("foes"/"friends"/a group/"nearest") and target.distance <= …, each one of the plain "and"
+        list. They're lifted out into the action's aim, range and nearest, which the battle map, goals and
+        warnings read; the rest stays the requirement."""
+        req = a.raw.get("requires")
+        if not isinstance(req, dict):
+            return
+        parts = req["args"] if req.get("type") == "logic" and req.get("op", "and") == "and" else [req]
+        keep, aim, rng, near = [], [], None, False
+        for c in parts:
+            if (isinstance(c, dict) and c.get("type") == "logic" and c.get("op") == "or" and c.get("args")
+                    and all(isinstance(x, dict) and x.get("type") == "target_is" and x.get("what") != "nearest" for x in c["args"])):
+                aim += [str(x.get("what", "foes")) for x in c["args"]]          # one of several groups
+            elif isinstance(c, dict) and c.get("type") == "target_is":
+                w = str(c.get("what", "foes"))
+                if w == "nearest":
+                    near = True
+                else:
+                    aim.append(w)
+            elif (isinstance(c, dict) and c.get("type") == "condition" and c.get("op") == "<=" and rng is None
+                  and c.get("left") == {"type": "get", "path": "target.distance"}):
+                rng = c.get("right")
+            else:
+                keep.append(c)
+        if not aim and rng is None and not near:
+            return
+        raw = dict(a.raw)
+        if aim:
+            raw["aim"] = aim[0] if len(aim) == 1 and aim[0] in ("foes", "friends", "any") else aim
+        if rng is not None:
+            raw["range"] = rng
+        if near:
+            raw["nearest"] = True
+        raw["requires"] = None if not keep else keep[0] if len(keep) == 1 else {"type": "logic", "op": "and", "args": keep}
+        a.raw = raw
+        a.requires = raw["requires"]
+
+    @staticmethod
+    def _runtime_cards(cards):
+        if not isinstance(cards, dict):
+            return cards or {}
+        return {k: modifiers.runtime(v) for k, v in cards.items()}
+
+    def _validate_card_list(self, kind, name, entry, problems):
+        """A card written the new way: its typed modifiers and its event steps."""
+        where = f"{'map trait' if kind == 'map traits' else kind[:-1]} {name}"
+        for i, m in enumerate(modifiers.listing(entry) if modifiers._is_list_form(entry) else []):
+            w = f"{where}, modifier {i + 1}"
+            before = len(problems)
+            catalog.check_modifier(m, w, problems, kind)
+            if len(problems) > before:
+                continue
+            for k in ("value", "if"):
+                if isinstance(m.get(k), dict):
+                    self._validate_spec(m[k], w, problems)
+            if m["type"] in ("reads", "hide") and m.get("stat") not in self.sheet_fields:
+                problems.append(f"{w}: no sheet field {m.get('stat')!r}")
+            if m["type"] == "reads":
+                self._validate_prompt_how(w, m.get("as", False), problems)
+            if m["type"] in ("describe", "replace_description", "use_prompt"):
+                pid = m.get("prompt")
+                ok = set(self.data.get("prompts") or {}) | ({"*", "turn"} if m["type"] != "use_prompt" else set())
+                if pid not in (None, "") and pid not in ok:
+                    problems.append(f"{w}: no prompt {pid!r}")
+            if m["type"] in ("actions", "allows", "forbids"):
+                for k in (("grants", "forbids") if m["type"] == "actions" else ("actions",)):
+                    v = m.get(k) or []
+                    if not isinstance(v, list):
+                        problems.append(f"{w}: {k} must be a list of action ids")
+                        continue
+                    for aid in v:
+                        if aid not in self.actions:
+                            problems.append(f"{w}: no action {aid!r}")
+        on = entry.get("on") if isinstance(entry, dict) else None
+        if on is not None:
+            if not isinstance(on, dict):
+                problems.append(f"{where}: \"on\" must be {{event: [steps]}}")
+            else:
+                for ev, steps in on.items():
+                    if ev not in catalog.EVENTS:
+                        problems.append(f"{where}: no event {ev!r} (one of {', '.join(catalog.EVENTS)})")
+                    elif not isinstance(steps, list):
+                        problems.append(f"{where}: {ev} must be a list of steps")
+                    else:
+                        self._validate_spec(steps, f"{where} ({catalog.EVENTS[ev]})", problems)
 
     def modifier_keys(self) -> list[str]:
         keys = []
@@ -292,6 +486,22 @@ class Ruleset:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------
+    def _validate_prompt_how(self, where, how, problems):
+        """A field's "prompt": true/false, a list of {"if", "text"} bands, or a calculation giving a text."""
+        if isinstance(how, bool):
+            return
+        if isinstance(how, list):
+            for i, b in enumerate(how):
+                if not isinstance(b, dict) or not isinstance(b.get("text"), str) or any(k not in ("if", "text") for k in b):
+                    problems.append(f'{where}: each band is {{"if": condition, "text": "…"}} (band {i + 1})')
+                elif b.get("if") is not None:
+                    self._validate_spec(b["if"], f"{where}, band {i + 1}", problems)
+            return
+        if isinstance(how, dict):
+            self._validate_spec(how, where, problems)
+            return
+        problems.append(f"{where}: true, false, a list of bands or a calculation")
+
     def validate(self) -> list[str]:
         """Return a list of problems (empty = OK). Never raises."""
         problems = []
@@ -330,7 +540,7 @@ class Ruleset:
                         problems.append(f"action {aid}: param {pname}: avoid must name the parameter with the goals (or the order)")
                 if isinstance(ch, dict) and ch.get("goals"):
                     import goals
-                    goals.validate_choices(self, f"action {aid}: param {pname}", ch, problems)
+                    goals.validate_choices(self, f"action {aid}: param {pname}", ch, problems, a)
             for k in ("must", "anyway", "who"):
                 if isinstance(a.raw.get(k), dict):
                     self._validate_spec(a.raw[k], f"action {aid}: {k}", problems)
@@ -361,8 +571,14 @@ class Ruleset:
                 self._validate_spec(nr, f"action {aid} (nearest)", problems)
             elif nr is not None and not isinstance(nr, bool):
                 problems.append(f"action {aid}: nearest must be yes/no, or a yes/no calculation over actor")
-            if a.raw.get("aim") is not None and a.raw["aim"] not in ("any", "foes", "friends"):
-                problems.append(f"action {aid}: aim must be any, foes or friends")
+            aim = a.raw.get("aim")
+            if isinstance(aim, list):
+                if not aim or not all(isinstance(g, str) for g in aim):
+                    problems.append(f"action {aid}: aim must be any, foes, friends or a list of groups")
+                else:
+                    problems += [f"action {aid}: aim names no group {g!r}" for g in aim if g not in self.categories]
+            elif aim is not None and aim not in ("any", "foes", "friends"):
+                problems.append(f"action {aid}: aim must be any, foes, friends or a list of groups")
             if isinstance(a.raw.get("target_info"), (dict, list)):
                 self._validate_spec(a.raw["target_info"], f"action {aid}: target_info", problems)
             elif a.raw.get("target_info") is not None and not isinstance(a.raw["target_info"], str):
@@ -377,11 +593,27 @@ class Ruleset:
             else:
                 self._validate_spec(a.resolve, f"action {aid}", problems)
 
-        for label, catalog in (("condition", self.conditions), ("trait", self.traits)):
-            if not isinstance(catalog, dict):
+        for kind in ("conditions", "traits"):
+            for name, entry in (self.data.get(kind) or {}).items() if isinstance(self.data.get(kind), dict) else []:
+                self._validate_card_list(kind, name, entry, problems)
+        for fid, f in self.sheet_fields.items() if isinstance(self.sheet_fields, dict) else []:
+            if isinstance(f, dict) and "modifiers" in f:          # a stat's own "What it does" list
+                if not isinstance(f["modifiers"], list):
+                    problems.append(f"stat {fid}: modifiers must be a list")
+                else:
+                    self._validate_card_list("stats", fid, {"modifiers": f["modifiers"]}, problems)
+        mt = (self.data.get("battlemap") or {}).get("traits") if isinstance(self.data.get("battlemap"), dict) else None
+        for tid, t in mt.items() if isinstance(mt, dict) else []:
+            if isinstance(t, dict) and "modifiers" in t:          # a map trait's (or kind's) own "What it does"
+                self._validate_card_list("map traits", tid, {"modifiers": t["modifiers"]}, problems)
+        for iid, it in (self.data.get("items") or {}).items() if isinstance(self.data.get("items"), dict) else []:
+            for h in [it] + [s for s in ((it or {}).get("states") or []) if isinstance(s, dict)] if isinstance(it, dict) else []:
+                self._validate_card_list("items", iid, h, problems)
+        for label, cards in (("condition", self.conditions), ("trait", self.traits)):
+            if not isinstance(cards, dict):
                 problems.append(f"{label}s must be an object")
                 continue
-            for name, entry in catalog.items():
+            for name, entry in cards.items():
                 if entry is None:
                     continue
                 if not isinstance(entry, dict):
@@ -424,6 +656,12 @@ class Ruleset:
             problems.append('battlemap must be an object, like {"speed": 6}')
         elif bmc:
             sp = bmc.get("speed")
+            if isinstance(sp, str) and sp.strip() and sp.strip() not in self.sheet_fields:
+                problems.append(f"battlemap: speed names no stat {sp!r}")
+            if isinstance(sp, (str, dict)):
+                if isinstance(sp, dict):
+                    self._validate_spec(sp, "battlemap: speed", problems)
+                sp = 6                                   # (checked above)
             if sp is not None and (isinstance(sp, bool) or not isinstance(sp, (int, float)) or sp <= 0):
                 problems.append("battlemap: speed must be a number of squares per move")
             mt = bmc.get("traits")
@@ -441,7 +679,7 @@ class Ruleset:
                 problems.append('battlemap: capture says must be {"take": "… {objects}", "contest": "… {objects} … {foes}"}')
             elif cap and cap.get("trait") and cap["trait"] not in self.traits:
                 problems.append(f"battlemap: capture names an unknown trait {cap['trait']!r}")
-            problems += [f"battlemap: unknown entry {k!r}" for k in bmc if k not in ("speed", "traits", "capture", "goals", "avoid", "threats")]
+            problems += [f"battlemap: unknown entry {k!r}" for k in bmc if k not in ("speed", "traits", "capture", "goals", "avoid", "threats", "warnings", "words", "around")]
         opts = self.data.get("options")
         if opts is not None and (not isinstance(opts, dict) or any(
                 k not in OPTIONS and k not in LEGACY_OPTIONS or not isinstance(v, bool) for k, v in opts.items())):
@@ -457,6 +695,14 @@ class Ruleset:
         for cid, c in (self.categories or {}).items():
             if isinstance(c, dict) and c.get("player") not in (None, "you", "ai"):
                 problems.append(f"group {cid}: player must be you or ai")
+            al = c.get("allies") if isinstance(c, dict) else None
+            if al is not None:
+                if not isinstance(al, list):
+                    problems.append(f"group {cid}: allies must be a list of group ids")
+                else:
+                    problems += [f"group {cid}: no group {a!r} to be allies with" for a in al if a not in self.categories]
+                    if cid in al:
+                        problems.append(f"group {cid}: a group is always its own friend, leave it out of its allies")
         w = self.data.get("weights")
         if w is not None and (not isinstance(w, dict) or any(
                 k not in ("default", "talk", "move") or isinstance(v, bool) or not isinstance(v, (int, float))
@@ -520,6 +766,10 @@ class Ruleset:
             if it.get("stats") is not None and not isinstance(it.get("stats"), dict):
                 problems.append(f"{where}: stats must be name → value")
             check_mods(where, it.get("modifiers"))
+            if it.get("who") is not None:
+                self._validate_spec(it["who"], f"{where}, who can use it", problems)
+            if it.get("who_text") is not None and not isinstance(it["who_text"], str):
+                problems.append(f"{where}: who_text must be text")
             states = it.get("states")
             if states is not None:
                 if not isinstance(states, list):
@@ -544,6 +794,34 @@ class Ruleset:
                 problems.append(f"sheet field {fname}: type must be one of {sorted(FIELD_TYPES)}")
             elif fdef.get("type") == "derived":
                 self._validate_derived(fname, fdef, problems)
+            if isinstance(fdef, dict) and "prompt" in fdef:
+                self._validate_prompt_how(f"sheet field {fname}: prompt", fdef["prompt"], problems)
+        pp = self.data.get("prompt_parts")          # the turn prompts' parts (custom_prompts.TURN_PARTS)
+        if pp is not None:
+            from custom_prompts import TURN_PARTS
+            if not isinstance(pp, dict) or any(k not in TURN_PARTS or not isinstance(v, bool) for k, v in pp.items()):
+                problems.append("prompt_parts must be {part: true/false}, parts: " + ", ".join(TURN_PARTS))
+        for cat in ("conditions", "traits"):        # "prompt": how having it changes their sheet in prompts
+            for tid, d in (getattr(self, cat) or {}).items():
+                p = d.get("prompt") if isinstance(d, dict) else None
+                if p is None:
+                    continue
+                where = f"{cat[:-1]} {tid}: prompt"
+                if not isinstance(p, dict):
+                    problems.append(f"{where} must be {{description, replace, stats, name}}")
+                    continue
+                problems += [f"{where}: unknown entry {k!r}" for k in p if k not in ("description", "replace", "stats", "name")]
+                if p.get("description") is not None and not isinstance(p["description"], (str, list)):
+                    problems.append(f"{where}: description must be a text")
+                if p.get("name", "id") not in ("id", "description", False) and not isinstance(p.get("name"), dict):
+                    problems.append(f'{where}: name must be "id", "description" or false')
+                st = p.get("stats")
+                if st is not None and not isinstance(st, dict):
+                    problems.append(f"{where}: stats must be {{field: how it reads}}")
+                for k, h in (st or {}).items():
+                    if k not in self.sheet_fields:
+                        problems.append(f"{where}: stats: no sheet field {k!r}")
+                    self._validate_prompt_how(f"{where}, {k}", h, problems)
 
         for imp in self.sheet_import:
             if "field" not in imp or "pattern" not in imp:
@@ -573,6 +851,8 @@ class Ruleset:
         problems += custom_prompts.validate(self)
         import phases
         problems += phases.validate(self.data)
+        import reactions
+        problems += reactions.validate(self.data, self._validate_spec)
         import places
         problems += places.validate(self.data)
         # formulas inside steps (phases, place events) and the place sheet
@@ -615,6 +895,20 @@ class Ruleset:
                     self._validate_spec(sg["if"], f"phase {pid}, stage {i}", problems)
             for k, v in (ph.get("victory") or {}).items() if isinstance(ph.get("victory"), dict) else []:
                 self._validate_spec(v, f"phase {pid}: victory {k}", problems)
+            t = ph.get("turns") if isinstance(ph.get("turns"), dict) else {}
+            for k in ("value", "pick", "decider"):
+                if isinstance(t.get(k), dict):
+                    self._validate_spec(t[k], f"phase {pid}: turns ({k})", problems)
+            for i, sg in enumerate(t.get("stages") if isinstance(t.get("stages"), list) else [], 1):
+                if isinstance(sg, dict) and sg.get("if") is not None:
+                    self._validate_spec(sg["if"], f"phase {pid}, stage {i}", problems)
+                if isinstance(sg, dict) and sg.get("through") and sg["through"] not in self.actions:
+                    problems.append(f"phase {pid}, stage {i}: no action {sg['through']!r} to give orders with")
+            for ev, steps in (ph.get("events") or {}).items() if isinstance(ph.get("events"), dict) else []:
+                if isinstance(steps, list):
+                    self._validate_spec(steps, f"phase {pid}, {ev}", problems)
+            if isinstance(ph.get("block"), list):
+                self._validate_spec(ph["block"], f"phase {pid}, turn block", problems)
             for ev, hs in (ph.get("hooks") or {}).items() if isinstance(ph.get("hooks"), dict) else []:
                 for i, h in enumerate(hs if isinstance(hs, list) else [], 1):
                     if isinstance(h, dict) and h.get("if") is not None:
@@ -684,6 +978,7 @@ class Ruleset:
         if t not in SPEC_TYPES:
             problems.append(f"{where}: unknown spec type {t!r}")
             return
+        catalog_check(spec, where, problems)     # required parameters, fixed choices
         if t == "formula":
             fdef = self.formulas.get(spec.get("name"))
             if not isinstance(fdef, dict):
@@ -701,9 +996,6 @@ class Ruleset:
                 self._validate_spec(v, where, problems)
             return
         if t == "board":
-            from rules_engine import BOARD_ASKS
-            if spec.get("ask", "distance") not in BOARD_ASKS:
-                problems.append(f"{where}: the battle map can be asked {', '.join(BOARD_ASKS)}")
             if spec.get("ask") in ("inside", "behind") and not spec.get("trait"):
                 problems.append(f"{where}: {spec['ask']} needs an object trait")
         if t == "walk" and not spec.get("charge") and spec.get("how") is None:
@@ -729,6 +1021,17 @@ class Ruleset:
                 return
         if t == "can" and spec.get("action") not in self.actions:
             problems.append(f"{where}: unknown action {spec.get('action')!r}")
+        if t == "list":
+            from rules_engine import LIST_OF
+            of = spec.get("of", "any")
+            if isinstance(of, list) and not all(isinstance(g, str) for g in of):
+                problems.append(f"{where}: a list is of " + ", ".join(f'"{x}"' for x in LIST_OF) + " or a list of group ids")
+            elif isinstance(of, list) and self.data.get("categories"):
+                problems += [f"{where}: no group {g!r}" for g in of if g not in self.data["categories"]]
+            if isinstance(spec.get("text"), dict):
+                self._validate_spec(spec["text"], f"{where}, each written as", problems)
+            elif spec.get("text") is not None and not isinstance(spec["text"], str):
+                problems.append(f"{where}: a list's text must be text or a calculation")
         if t == "repeat" and not spec.get("steps"):
             problems.append(f"{where}: repeat has nothing to repeat")
         if t == "modifier_total" and not spec.get("key"):
@@ -742,9 +1045,7 @@ class Ruleset:
             elif ptraits and isinstance(name, str) and "{" not in name and name not in ptraits:
                 problems.append(f"{where}: unknown place trait {name!r}")
         elif t == "has":
-            if spec.get("kind", "condition") not in ("condition", "trait", "item", "equipped"):
-                problems.append(f"{where}: 'Has' checks a condition, a trait, an item or a slot")
-            elif spec.get("kind") == "trait" and self.traits and isinstance(spec.get("name"), str) \
+            if spec.get("kind") == "trait" and self.traits and isinstance(spec.get("name"), str) \
                     and "{" not in spec["name"] and spec["name"] not in self.traits:
                 problems.append(f"{where}: unknown trait {spec['name']!r}")
             elif spec.get("kind", "condition") == "condition" and self.conditions and isinstance(spec.get("name"), str) \
@@ -758,8 +1059,6 @@ class Ruleset:
                 problems.append(f"{where}: unknown slot {slot!r}")
             if t == "item_stat" and not spec.get("stat"):
                 problems.append(f"{where}: 'Item stat' needs a stat name")
-            if t == "disarm" and spec.get("to", "ground") not in DISARM_DESTINATIONS:
-                problems.append(f"{where}: a disarmed item goes to one of {sorted(DISARM_DESTINATIONS)}")
         if t in ("equip", "pick_up") and spec.get("item") in (None, ""):
             problems.append(f"{where}: '{t}' needs an item")
         if t == "has" and spec.get("kind") == "equipped" and spec.get("target") not in ("place", "target_place", "world") and self.slots and isinstance(spec.get("name"), str) \
@@ -782,23 +1081,30 @@ class Ruleset:
 
 # ----------------------------------------------------------------------
 def list_rulesets(rulesets_dir: Path) -> list[str]:
-    if not rulesets_dir.exists():
-        return []
-    return sorted(p.name for p in rulesets_dir.iterdir() if (p / "ruleset.json").exists())
+    """Every ruleset id: the built-in Freeform first, then the folders in Rulesets/."""
+    found = []
+    if rulesets_dir.exists():
+        found = sorted(p.name for p in rulesets_dir.iterdir()
+                       if p.name != FREEFORM_ID and (p / "ruleset.json").exists())
+    return [FREEFORM_ID] + found
 
 
 def load_ruleset(rulesets_dir: Path, ruleset_id: str) -> Ruleset:
-    """Load a pack; fall back to an empty freeform ruleset if anything is wrong."""
+    """Load a pack; fall back to the built-in Freeform if it's missing or broken."""
+    if ruleset_id == FREEFORM_ID:
+        rs = Ruleset(freeform_pack(), None)
+        console.print(f"[bold cyan][ruleset] Loaded {rs.name} (built in: no stats, the GM decides)[/bold cyan]")
+        return rs
     folder = rulesets_dir / ruleset_id
     path = folder / "ruleset.json"
     if not path.exists():
-        console.print(f"[yellow][ruleset] {path} not found — running without mechanics.[/yellow]")
-        return Ruleset({"format": PACK_FORMAT, "version": 1, "id": "none", "name": "No ruleset"})
+        console.print(f"[yellow][ruleset] {path} not found — using Freeform.[/yellow]")
+        return Ruleset(freeform_pack(), None)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        console.print(f"[red][ruleset] {path} is not valid JSON: {e}[/red]")
-        return Ruleset({"format": PACK_FORMAT, "version": 1, "id": "none", "name": "No ruleset"})
+        console.print(f"[red][ruleset] {path} is not valid JSON: {e} — using Freeform.[/red]")
+        return Ruleset(freeform_pack(), None)
 
     rs = Ruleset(data, folder)
     problems = rs.validate()

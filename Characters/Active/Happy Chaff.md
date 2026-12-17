@@ -4,8 +4,8 @@ copy_of: Chaff
 profile: chaff
 turnip28:
   category: red
-  models: 4
-  panic: 0
+  models: 0
+  panic: 1
   move: 6
   attacks: 1
   inaccuracy: 5
@@ -16,11 +16,13 @@ turnip28:
   range: 18
   command: 0
   leash: 0
-  weapon: missile
+  weapon: ''
   commander: ''
   conditions: []
   traits: [coherency, follower, sharpshooters, vanguard, skirmish]
   follow: ''
+  items:
+    Black Powder Weapons: {item: black_powder, equipped: true}
 battle: long_march
 battle_unit: 6
 ---

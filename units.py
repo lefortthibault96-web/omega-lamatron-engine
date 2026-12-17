@@ -527,6 +527,12 @@ def sees(bm, a, b, infos) -> bool:
 # ----------------------------------------------------------------------
 class Board:
     """What an action can read and change on the battle map. Built by the game for one action."""
+    avoid_trait = "dangerous"      # the bad ground warned about (the ruleset's "avoid" trait; set by the game)
+
+    @staticmethod
+    def say(key, **v) -> str:      # the ruleset's words (wording.py; set by the game)
+        import wording
+        return wording.say(None, key, **v)
 
     def __init__(self, bm, infos, reader=None):
         self.bm = copy.deepcopy(bm)
@@ -561,9 +567,14 @@ class Board:
     def has(self, name) -> bool:
         return name in self.bm["tokens"]
 
+    def _on_side(self, n, side) -> bool:
+        """Is `n` on `side`: a side key ("red", "red+red_reserve") or one group of it."""
+        i = self.infos.get(n) or {}
+        return i.get("side") == side or i.get("kind") is not None and i.get("kind") in str(side).split("+")
+
     def names(self, side=None, trait=None) -> list:
         return [n for n in self.bm["tokens"]
-                if (side is None or (self.infos.get(n) or {}).get("side") == side)
+                if (side is None or self._on_side(n, side))
                 and (trait is None or str(trait).lower() in (self.infos.get(n) or {}).get("traits", ()))]
 
     def area(self, name) -> list:
@@ -644,7 +655,11 @@ class Board:
         return take, contest
 
     def owned(self, side) -> int:
-        return sum(1 for o in self.bm["objects"] if o["kind"] == "objective" and side is not None and o.get("owner") == side)
+        """Objectives held by that side (objectives are held by a whole side: a group and its allies)."""
+        if side is None:
+            return 0
+        keys = {side} | {i.get("side") for i in self.infos.values() if i.get("kind") in str(side).split("+")}
+        return sum(1 for o in self.bm["objects"] if o["kind"] == "objective" and o.get("owner") in keys)
 
     # -- looking ahead (for prompts and the actions panel) ---------------------
     def move_choices(self, name) -> list:
@@ -671,14 +686,15 @@ class Board:
         end = min(hit, key=lambda q: (cost[q], q))
         return int(cost[end]), _trace(prev, lead, end)
 
-    def _warn(self, name, lead, path, trait="dangerous") -> str:
+    def _warn(self, name, lead, path, trait=None) -> str:
         """', crosses South bog (dangerous)' when the group walking this path would go through it."""
+        trait = trait or self.avoid_trait
         if not path:
             return ""
         g, cells = G.grid_of(self.bm), self.area(name)
         walked = {tuple(_shift(g, c, lead, q)) for c in cells for q in [lead] + path}
         hit = [o["name"] for o in with_trait(self.bm, trait) if walked & set(_cells(o))]
-        return f", WARNING: crosses {' and '.join(hit)} ({trait})" if hit else ""
+        return ", " + self.say("crosses", objects=" and ".join(hit), trait=trait.replace("_", " ")) if hit else ""
 
     def reachable(self, name, distance, kind=None, trait=None, within=1, beyond=None, most=None, held=True, contested=None, cap=None) -> list[str]:
         """What it can get to, nearest first: 'Objective 5 (7 squares, …)'. kind: a kind of object
@@ -743,9 +759,9 @@ class Board:
                 trial = Board(bm, self.infos)
                 r = move(trial.bm, name, self.infos, "cell", [list(q)], distance)
                 if r["moved"] and f in trial.nearest(name) and trial.distance(name, f) <= within:
-                    bad = [o["name"] for o in r["crossed"] if "dangerous" in o["traits"]]
+                    bad = [o["name"] for o in r["crossed"] if self.avoid_trait in o["traits"]]
                     out.append((r["moved"], f"{f} (after moving {r['moved']}"
-                                + (f", WARNING: crosses {' and '.join(bad)} (dangerous)" if bad else "") + ")"))
+                                + (", " + self.say("crosses", objects=" and ".join(bad), trait=self.avoid_trait.replace("_", " ")) if bad else "") + ")"))
                     break
         return [t for _, t in sorted(out)]
 

@@ -9,9 +9,12 @@
 #   sequence, set_var, var, modify, add_condition, remove_condition,
 #   table, ask_dm, outcome, log
 
+import catalog
 import copy
+import modifiers
 import items as itm
 import math as _math
+import json
 import random
 import re
 
@@ -28,18 +31,22 @@ SPACE_SOURCE = lambda role, names: None   # noqa: E731
 # The battle map (units.Board) an action sees, made by the game for the one acting; None: no map.
 BOARD_SOURCE = lambda actor: None   # noqa: E731
 STATE_SOURCE = lambda name: None   # noqa: E731   (a character's stats, by name: "retarget")
+# The running phase, as values formulas read (phase.id, phase.round, phase.last_turn…): () -> dict, or None (no phase).
+PHASE_SOURCE = lambda: None   # noqa: E731
+# Who a "list" spec can list: (asker) -> [{"name", "state", "relation" ("friend"/"foe"/None), "group", "description"}].
+LIST_SOURCE = lambda asker: []   # noqa: E731
 # A character's own choice in the middle of an action: (name, text, labels) -> label, or None when
 # you are playing this turn (then you're asked).
 # Which bodies of a group fall when its owner picks: (board, name, cells, group, n) -> the cells
 # kept, or None (not asked: the outermost go).
 CASUALTY_PICKS = lambda board, name, cells, group, n: None   # noqa: E731
-CHARACTER_PICKS = lambda name, text, labels, prompt=None, board=None: None   # noqa: E731
+CHARACTER_PICKS = lambda name, text, labels, prompt=None, board=None, mode=None: None   # noqa: E731
 MOVE_CHOICES = lambda actor: []   # noqa: E731
 # The goals a move of theirs could serve: (name, action, the param's "choices") -> goals.Goals
 GOAL_CHOICES = lambda actor, action, choices: []   # noqa: E731
 # What someone could be ordered to do right now (orders.py): name -> labels
 ORDER_CHOICES = lambda name: []   # noqa: E731
-BOARD_ASKS = ("distance", "sees", "closest", "inside", "behind", "owned", "standing", "reachable", "new_targets", "targets", "threats", "objectives")
+BOARD_ASKS = catalog.choices_of("board", "ask")   # what the battle map can be asked (catalog.py)
 # What someone could do right now with an action: (name, action id) -> "Durg (3 squares north)", or ""
 CAN_DO = lambda name, action, on="": ""   # noqa: E731
 
@@ -49,6 +56,10 @@ class RuleError(Exception):
 
 class _Stop(RuleError):
     """The "stop" step: the action ends here (what it did so far counts)."""
+
+
+class _Skip(Exception):
+    """"Don't offer it": a goal's steps drop the candidate they are about."""
 
 
 class _Missing(Exception):
@@ -131,6 +142,7 @@ class ActionContext:
         self.effects = []       # [{who, name, kind, path/condition, before, after, manual}]
         self.logs = []
         self.tells = []          # [(name, text)]: what happened, in plain words, for that character
+        self.stories = []        # what happened, in plain words, for everyone ("story" steps)
         self.mod_notes = []     # "Blarg damage_reduction: Stoneskin +2, Thick-skinned +1"
         self.self_stack = []    # whose modifiers are being evaluated ("self" in paths)
         self.deriving = []      # calculated stats being worked out (to catch loops)
@@ -139,7 +151,22 @@ class ActionContext:
         self.outcome = None
         self._board = ...         # the battle map, loaded the first time it's needed (units.Board)
         self.retargeted = False
+        self.preview = False      # only looking ahead (a goal's option line): plan_move moves nobody
+        self.there = None         # the board after the last plan_move ("from": "there")
+        self.said = []            # "say" steps: lines for the prompt block being built
+        self.goal_look = None     # inside a goal: the mover's view of the board (goals._Look)
+        self.last_plan = None     # the last plan_move: (board after, report, met, what, look)
         self.side = None          # a group of the ruleset, for formulas about a whole side (phases)
+        # reactions (reactions.py): the action, then the formulas being worked out; reactions running now
+        self.frames = [action.id] if action is not None and getattr(action, "id", None) else []
+        self.reacting = set()
+        self.reacting_on = True
+        self.names.setdefault("reactor", None)
+        self.others = {}          # sheets of others who reacted (nearby): {name: state}, saved with the action
+        self.answer_mode = None   # inside a reaction: who answers its "Ask a character"
+        self.answer_table = None
+        self.reaction_card = None
+        self.cur_roll = None      # the roll whose moment is running: "Roll again" replaces it
 
     @property
     def board(self):
@@ -268,6 +295,8 @@ class ActionContext:
             return self.names["actor"]
         if key in ("target.name", "target"):
             return self.names["target"] or "the target"
+        if key in ("reactor.name", "reactor") and self.names.get("reactor"):
+            return self.names["reactor"]
         if key in ("self.name", "self") and self.self_stack:
             return self.names[self.self_stack[-1]]
         if key == "outcome":
@@ -281,7 +310,10 @@ class ActionContext:
     def resolve_path(self, path):
         """Read a value. A number stat read from a sheet (actor.str, target.hp…) includes the
         modifiers of the same name from conditions, traits and equipped items, unless the
-        ruleset adds those up itself (see Ruleset.auto_mod)."""
+        ruleset adds those up itself (see Ruleset.auto_mod). A card's "Set a value" wins over the sheet."""
+        got = self._card_set(path)
+        if got is not _NOSET:
+            return got
         value = self._resolve_path_raw(path)
         if not self.apply_mods:
             return value
@@ -317,6 +349,42 @@ class ActionContext:
             self.mod_notes.append(note)
         return apply_parts(value, parts_)
 
+    def _card_set(self, path):
+        """The value a held card sets for actor.<name> / target.<name> ("set" modifiers), or _NOSET."""
+        names = getattr(self.ruleset, "set_names", None)
+        if not names:
+            return _NOSET
+        parts = [p for p in str(self.render(path)).split(".") if p != ""]
+        if len(parts) != 2 or parts[1].lower() not in names:
+            return _NOSET
+        role = parts[0]
+        if role == "self":
+            if not self.self_stack:
+                return _NOSET
+            role = self.self_stack[-1]
+        if role not in ("actor", "target", "reactor"):
+            return _NOSET
+        state = self.states.get(role)
+        if not isinstance(state, dict):
+            return _NOSET
+        key = ("set", role, parts[1].lower())
+        if key in self.modding:
+            return _NOSET
+        self.modding.add(key)
+        try:
+            for _kind, _id, d in held_cards(self.ruleset, state):
+                for s in ((d.get("sets") or {}).get(parts[1].lower()) or []):
+                    self.self_stack.append(role)
+                    try:
+                        if s.get("if") is not None and not evaluate(s["if"], self):
+                            continue
+                        return evaluate(s.get("value"), self)
+                    finally:
+                        self.self_stack.pop()
+        finally:
+            self.modding.discard(key)
+        return _NOSET
+
     def _resolve_path_raw(self, path):
         path = self.render(path)
         parts = [p for p in str(path).split(".") if p != ""]
@@ -349,6 +417,10 @@ class ActionContext:
             obj = self.vars
         elif root == "ground":
             obj = self.ground
+        elif root == "phase":                  # the running phase (PHASE_SOURCE): id, name, round, rounds, last_round, turn, turns, last_turn
+            obj = PHASE_SOURCE()
+            if obj is None:
+                raise _Missing(path)
         elif root == "rules":                  # a house rule (the ruleset's "house_rules")
             hr = (self.ruleset.data.get("house_rules") or {}).get(rest[0]) if len(rest) == 1 else None
             if not isinstance(hr, dict):
@@ -418,10 +490,14 @@ class ActionContext:
 
     # -- state changes -------------------------------------------------
     def state_of(self, who):
+        if who == "self" and self.self_stack:   # the bearer, in a calculated stat or a modifier
+            who = self.self_stack[-1]
         if who in SPACE_ROLES:
             return self.space(who)
+        if who == "reactor":
+            return self.states.get("reactor")
         if who not in ("actor", "target"):
-            raise RuleError(f"modify target must be 'actor', 'target', 'place', 'target_place' or 'world', not {who!r}")
+            raise RuleError(f"modify target must be 'actor', 'target', 'reactor', 'place', 'target_place' or 'world', not {who!r}")
         return self.states[who]
 
     def space(self, role):
@@ -556,6 +632,7 @@ _CMP = {
     "<": lambda a, b: a < b, "lt": lambda a, b: a < b,
     "==": lambda a, b: a == b, "eq": lambda a, b: a == b,
     "!=": lambda a, b: a != b, "neq": lambda a, b: a != b,
+    "contains": lambda a, b: b in a if isinstance(a, (list, tuple, set)) else str(b) in str(a),
 }
 
 
@@ -687,6 +764,10 @@ def evaluate(spec, ctx: ActionContext, depth=0):
                     ctx.mod_notes.append(note)
                 value = apply_parts(value, parts)
         ctx.vars[name] = value
+        if ctx.frames:
+            import reactions
+            reactions.fire(ctx, "value:" + str(name), depth)
+            return ctx.vars.get(name, value)
         return value
 
     if t == "dice_roll":
@@ -702,6 +783,20 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         res = roll_formula(formula, ctx.rng)
         label = ctx.render(spec.get("label", "roll"))
         ctx.rolls.append({"label": label, **res})
+        if ctx.frames:
+            import reactions
+            was, had, kept = ctx.cur_roll, "roll" in ctx.vars, ctx.vars.get("roll")
+            ctx.cur_roll = {"label": label, "formula": formula, "total": res["total"]}
+            ctx.vars["roll"] = res["total"]
+            try:
+                reactions.fire(ctx, "roll:" + str(spec.get("label", "roll")), depth)
+                return ctx.cur_roll["total"]
+            finally:
+                ctx.cur_roll = was
+                if had:
+                    ctx.vars["roll"] = kept
+                else:
+                    ctx.vars.pop("roll", None)
         return res["total"]
 
     if t == "dice_pool":
@@ -763,7 +858,15 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         text = ctx.render(spec.get("text", "")) + (f"\n{spec_text}" if spec_text else "")
         if ctx.ask_fn is None:                    # only looking (no one to ask): the first choice
             return labels[0]
-        pick = CHARACTER_PICKS(name, text, labels, spec.get("prompt"), ctx.board if moves else None)
+        mode = ctx.answer_mode                   # inside a reaction: who answers (reactions.py)
+        if mode == "gm":
+            pick = None
+        elif mode == "table":
+            pick = _table_pick(ctx, ctx.answer_table, labels)
+        elif mode:
+            pick = CHARACTER_PICKS(name, text, labels, spec.get("prompt"), ctx.board if moves else None, mode=mode)
+        else:
+            pick = CHARACTER_PICKS(name, text, labels, spec.get("prompt"), ctx.board if moves else None)
         if pick not in labels and not (moves and re.fullmatch(r"to \d+\s*,\s*\d+", str(pick or ""))):
             pick = ctx.ask(f"choice:{name}:{spec.get('text', '')}", f"{name}: {text}", "choice", None, labels)
         ctx.logs.append(f"{name} chooses: {pick}")
@@ -962,6 +1065,9 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         ctx.outcome = ctx.render(spec.get("label", ""))
         if spec.get("text"):
             ctx.logs.append(ctx.render(spec["text"]))
+        if ctx.frames:
+            import reactions
+            reactions.fire(ctx, "outcome:" + str(spec.get("label", "")), depth)
         return ctx.outcome
 
     if t == "formula":
@@ -976,10 +1082,16 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         if missing:
             raise RuleError(f"formula {name} needs {', '.join(missing)}")
         saved = ctx.vars
-        ctx.vars = dict(args)
+        ctx.vars = {**saved, **args} if fdef.get("shared_variables") else dict(args)   # (its own changes stay inside)
+        ctx.frames.append(name)
         try:
-            return evaluate(fdef.get("body"), ctx, depth + 1)
+            import reactions
+            reactions.fire(ctx, "start", depth)
+            out = evaluate(fdef.get("body"), ctx, depth + 1)
+            reactions.fire(ctx, "end", depth)
+            return out
         finally:
+            ctx.frames.pop()
             ctx.vars = saved
 
     if t == "modifier_total":
@@ -1000,6 +1112,26 @@ def evaluate(spec, ctx: ActionContext, depth=0):
                 ctx.mod_notes.append(note)
         return sum(v for _, v in parts)
 
+    if t == "target_is":
+        # Who the action can be aimed at: "foes", "friends" (themselves too), "nearest" (of the foes in sight,
+        # only the closest: the battle map decides, see Ruleset._target_rules), or a group id.
+        what = str(ctx.render(spec.get("what", "foes")))
+        rs = ctx.ruleset
+        tgt, act = ctx.states.get("target"), ctx.states.get("actor")
+        if what == "nearest" or not isinstance(tgt, dict):
+            return True
+        if what in ("foes", "friends"):
+            if not getattr(rs, "categories", None):
+                return True
+            same = ctx.names.get("target") == ctx.names.get("actor") or rs.same_side(rs.category_of(act), rs.category_of(tgt))
+            return same if what == "friends" else not same
+        return rs.category_of(tgt) == what
+
+    if t == "tagged":
+        # Does the action being worked out have this tag? (goals' and warnings' "applies_to")
+        tag = str(ctx.render(spec.get("tag", ""))).lower()
+        return tag in {str(x).lower() for x in ((ctx.action.raw if ctx.action else {}) or {}).get("tags") or []}
+
     if t == "has":
         # Does someone currently have a condition / trait?
         who = ctx.render(spec.get("target", "actor"))
@@ -1013,6 +1145,12 @@ def evaluate(spec, ctx: ActionContext, depth=0):
                                   f"Does {ctx.names.get(who) or who} have {name}? (yes/no)", "bool", None), "bool")
         if kind == "item":          # carries it (by name or catalog id)
             return itm.find(itm.carried(state), name) is not None
+        if kind == "wears":         # has that item equipped and working (by name or catalog id)
+            low = name.lower()
+            for k, e in itm.equipped_all(ctx.ruleset, state):
+                if low in (str(k).lower(), str(e.get("item") or "").lower()) and not itm.state_of(itm.definition(ctx.ruleset, e), e)[2]:
+                    return True
+            return False
         if kind == "equipped":      # has a working item in that slot
             _k, e = itm.equipped_in(ctx.ruleset, state, name)
             return e is not None and not itm.state_of(itm.definition(ctx.ruleset, e), e)[2]
@@ -1150,6 +1288,9 @@ def evaluate(spec, ctx: ActionContext, depth=0):
             if key is None:
                 raise RuleError(f"{name} doesn't carry {wanted!r}")
         entry = inv[key]
+        if not itm.allowed(ctx.ruleset, entry, name, state):
+            d = itm.definition(ctx.ruleset, entry)
+            raise RuleError(f"{name} can't use {d.get('name') or key}" + (f": {d['who_text']}" if d.get("who_text") else ""))
         slot = itm.slot_of(ctx.ruleset, entry)
         if slot:
             for k2, e2 in inv.items():
@@ -1164,7 +1305,113 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         ctx.logs.append(ctx.render(spec.get("text", "")))
         return None
 
+    if t == "list":                   # the characters (or map objects) that fit, each written with "text", joined
+        return _list_spec(spec, ctx)
+
+    if t == "say":                    # a line for the prompt block being built (goal, warning, Around you…)
+        for line in str(ctx.render(str(ev(spec.get("text", "")) or ""))).split("\n"):    # (each line its own)
+            if line.strip():
+                ctx.said.append(line.strip())
+        return None
+
+    if t == "skip":                   # in a goal: don't offer this one (elsewhere: nothing)
+        if ctx.goal_look is not None:
+            raise _Skip()
+        return None
+
+    if t == "there":                  # the steps, standing where the last planned move ends
+        keep = ctx._board
+        if ctx.there is not None:
+            ctx._board = ctx.there
+        try:
+            return evaluate({"type": "sequence", "steps": spec.get("steps") or []}, ctx)
+        finally:
+            ctx._board = keep
+
+    if t == "with_target":            # a value worked out with someone else as the target
+        name = ctx.who(str(ev(spec.get("target", "target"))))
+        sub = ActionContext(ctx.ruleset, ctx.action, ctx.names.get("actor"), ctx.states.get("actor"), name, _state_by_name(ctx, name))
+        sub.vars.update(ctx.vars)
+        sub._board, sub.preview, sub.there, sub.goal_look = ctx._board, ctx.preview, ctx.there, ctx.goal_look
+        return evaluate(spec.get("value"), sub)
+
+    if t == "say_warnings":           # the warnings that standing here would bring (see "warnings")
+        import goals
+        look = ctx.goal_look or (goals._Look(ctx.ruleset, ctx.action, ctx.board, ctx.names.get("actor"), lambda n: _state_by_name(ctx, n))
+                                 if ctx.board is not None and ctx.board.has(ctx.names.get("actor")) else None)
+        if look is not None and look.threats.on:
+            ctx.said.extend(look.threats.after(look.before, ctx.board, look.board))
+        return None
+
+    if t == "threat_reach":           # how far `who` can go for `on`, with the actions that fit
+        return _threat_reach(spec, ctx, ev)
+
+    if t == "could_use":              # the actions (that fit "actions") the actor could use on someone now
+        return _could_use(spec, ctx, ev)
+
+    if t == "plan_move":              # a move for a reason: reach, aim, cover, inside, away, stay
+        return _plan_move(spec, ctx, ev)
+
+    if t == "story":                  # a line of what happened, in plain words: what characters read with "story only"
+        said = ctx.render(str(ev(spec.get("text", "")) or "")).strip()
+        if said:
+            ctx.stories.append(said)
+        return None
+
+    if t == "reroll":                 # "Roll again": that roll once more; the new result counts
+        label = str(spec.get("roll") or (ctx.cur_roll or {}).get("label") or "")
+        last = ctx.cur_roll if ctx.cur_roll and (not spec.get("roll") or str(spec.get("roll")) in (ctx.cur_roll["label"], ctx.render(str(spec.get("roll"))))) \
+            else next((r for r in reversed(ctx.rolls) if r.get("label") == ctx.render(label)), None)
+        if last is None:
+            raise RuleError(f"roll again: no roll {label!r} yet")
+        if ctx.ask_fn is None:        # only looking ahead: nothing is rolled
+            return last.get("total")
+        res = roll_formula(last["formula"], ctx.rng)
+        who = reactions_label(ctx)
+        ctx.rolls.append({"label": f"{last['label']} again" + (f" ({who})" if who else ""), **res})
+        if ctx.cur_roll is last:
+            last["total"] = res["total"]
+            ctx.vars["roll"] = res["total"]
+        if spec.get("into"):
+            ctx.vars[str(spec["into"])] = res["total"]
+        return res["total"]
+
+    if t == "cancel":                 # "Cancel the action": it stops here, and doesn't count
+        who = reactions_label(ctx)
+        ctx.outcome = ctx.render(str(spec.get("label") or (f"Cancelled by {ctx.names.get('reactor')}" if ctx.names.get("reactor") else "Cancelled")))
+        ctx.logs.append(ctx.outcome + (f" ({who})" if who else ""))
+        raise _Stop()
+
+    if t in PHASE_STEPS:              # a phase's own steps (phases.py applies them, in order, once the steps have run)
+        if t == "for_each":
+            raise RuleError("“For each” goes at the top of a phase's event, not inside another step")
+        e = {"kind": "phase", "step": t}
+        if t == "write":
+            e["text"] = ctx.render(str(ev(spec.get("text", "")) or "")).strip()
+        elif t == "spawn":
+            e["what"], e["count"] = ctx.render(str(spec.get("what") or "")), ev(spec.get("count", 1))
+        elif t == "use_action":
+            e["action"], e["against"] = str(spec.get("action") or ""), spec.get("against")
+        elif t == "declare_winner":
+            e["score"] = spec.get("score")
+        elif t == "end_if_lost":
+            e["lost"], e["checkpoint"] = spec.get("lost"), str(spec.get("checkpoint", True)).lower() != "false"
+        e["actor"] = ctx.names.get("actor") or ""
+        ctx.effects.append(e)
+        return None
+
     raise RuleError(f"unknown spec type {t!r}")
+
+
+def reactions_label(ctx) -> str:
+    """The card reacting now, for the roll line ("Close Combat Weapons")."""
+    if not ctx.reaction_card:
+        return ""
+    import reactions
+    return reactions.card_label(ctx.ruleset, *ctx.reaction_card)
+
+
+PHASE_STEPS = ("for_each", "write", "checkpoint", "declare_winner", "end_if_lost", "spawn", "use_action")
 
 
 # ----------------------------------------------------------------------
@@ -1199,9 +1446,13 @@ def _dice_pool(spec, ctx, ev):
 
 
 def _ask_board(spec, ctx, ev):
-    """What the battle map says: see units.Board. No battle map: `default`, else a neutral answer."""
+    """What the battle map says: see units.Board. No battle map: `default`, else a neutral answer.
+    "from": "there" measures from where the last plan_move would leave the actor."""
     ask = spec.get("ask", "distance")
     board = ctx.board
+    if spec.get("from") == "there":
+        board = ctx.there if ctx.there is not None else board
+        spec = {**spec, "from": "actor"}
     if ask in ("owned", "standing"):
         side = str(ev(spec.get("side") or "")) or ctx.side
         if not side and board is not None:
@@ -1213,7 +1464,12 @@ def _ask_board(spec, ctx, ev):
     if board is None or not a or not board.has(a):
         if "default" in spec:
             return ev(spec["default"])
-        return {"sees": True, "closest": True, "distance": 0, "reachable": "", "new_targets": "", "threats": "", "targets": "", "objectives": ""}.get(ask, 0)
+        return {"sees": True, "closest": True, "distance": 0, "reachable": "", "new_targets": "", "threats": "", "targets": "",
+                "objectives": "", "held": "", "contested": False, "direction": "", "closest_foe": ""}.get(ask, 0)
+    if ask == "closest_foe":
+        return _closest_foe(spec, board, a, ctx, ev)
+    if ask in ("held", "contested", "direction"):
+        return _board_more(ask, board, a, b, ctx)
     if ask == "distance":
         d = board.distance(a, b) if b else None
         if d is None:
@@ -1258,6 +1514,154 @@ def _ask_board(spec, ctx, ev):
     raise RuleError(f"unknown question to the battle map {ask!r}")
 
 
+def _board_more(ask, board, a, b, ctx):
+    """held: "ours" / "theirs" / "" (who holds that object, seen from a); contested: foes of a stand on
+    it (by the capture rule); direction: the compass word from a to b ("" when they touch)."""
+    side = (board.infos.get(a) or {}).get("side")
+    if ask == "held":
+        o = next((o for o in board.bm["objects"] if o["name"].lower() == str(b).lower()), None)
+        owner = o.get("owner") if o else None
+        return "" if owner is None else "ours" if owner == side else "theirs"
+    if ask == "contested":
+        cap = (ctx.ruleset.data.get("battlemap") or {}).get("capture")
+        at = board.foes_at(a, cap if isinstance(cap, dict) else {"range": 1})
+        return bool(at.get(next((k for k in at if k.lower() == str(b).lower()), b)))
+    import battlemap as B
+    import grid as G
+    import units as U
+    mine, theirs = board.area(a), board.area(b)
+    if not mine or not theirs:
+        return ""
+    p = B.nearest_in(board.bm, mine, U._mid(G.grid_of(board.bm), theirs))
+    return B.direction(board.bm, p, B.nearest_in(board.bm, theirs, p))
+
+
+def _closest_foe(spec, board, a, ctx, ev):
+    """The closest foe ("seen": in sight only), or `prefer` when it's as close; with `any` (yes), also
+    when `prefer` could be picked: a foe in sight within `range`. "" : nobody."""
+    seen = spec.get("seen") is None or bool(ev(spec["seen"]))
+    hit = board.nearest(a, seen=seen)
+    like = str(ev(spec["prefer"])) if spec.get("prefer") is not None else ""
+    if like and like not in hit and spec.get("any") is not None and ev(spec["any"]):
+        rng = _num(ev(spec.get("range", 0)))
+        if like in board.foes(a) and board.sees(a, like) and board.distance(a, like) <= rng:
+            return like
+    return like if like and like in hit else hit[0] if hit else ""
+
+
+def _threat_reach(spec, ctx, ev):
+    """How far `who` (a foe) can go for `on`: the longest range of their actions that fit `actions`
+    (a condition read with each action; left out: all) and that they could use on them (requires,
+    aim); an action with no range: no limit (9999). 0: none."""
+    from threats import Threats
+    who = ctx.who(str(ev(spec.get("who", "target"))))
+    on = ctx.who(str(ev(spec.get("on", "actor"))))
+    memo = getattr(ctx.goal_look, "reach_memo", None) if ctx.goal_look is not None else None
+    key = (json.dumps(spec.get("actions"), sort_keys=True), who, on)
+    if memo is not None and key in memo:
+        return memo[key]
+    sel = {"when": spec["actions"] if spec.get("actions") is not None else True}
+    far = Threats(ctx.ruleset, on, lambda n: _state_by_name(ctx, n), warnings=False)._reach({"applies_to": sel}, who)
+    far = 9999 if far == float("inf") else far
+    if memo is not None:
+        memo[key] = far
+    elif ctx.goal_look is not None:
+        ctx.goal_look.reach_memo = {key: far}
+    return far
+
+
+def _could_use(spec, ctx, ev):
+    """The names of the actions that fit `actions` (a condition, read with each action as the one
+    being worked out: "tagged" works) that the actor could use on `on` right now, joined ("" : none)."""
+    me = ctx.who(str(ev(spec.get("who", "actor"))))
+    on = ctx.who(str(ev(spec["on"]))) if spec.get("on") is not None else ""
+    out = []
+    for aid, act in ctx.ruleset.actions.items():
+        if spec.get("actions") is not None:
+            sub = ActionContext(ctx.ruleset, act, ctx.names.get("actor"), ctx.states.get("actor"),
+                                ctx.names.get("target"), ctx.states.get("target"))
+            sub.vars.update(ctx.vars)
+            sub._board = ctx._board
+            try:
+                if not evaluate(spec["actions"], sub):
+                    continue
+            except (RuleError, _Missing):
+                continue
+        said = CAN_DO(me, aid, on)
+        if said:
+            out.append(act.name or aid)
+    return ", ".join(out)
+
+
+def _plan_move(spec, ctx, ev):
+    """Moves (or, looking ahead, only plans) the actor's best move for a reason, like a goal does.
+    Sets moved, met, through, doing, there, how, need (squares to get there), need_text and
+    moved_text ("6 squares"), crossed_bad ("South bog"), bad_trait; returns the squares moved."""
+    import goals
+    import grid as G
+    who = ctx.who(str(ev(spec.get("who", "actor"))))
+    board = ctx.board
+    steps = int(_num(ev(spec.get("distance", 0))))
+    how = str(spec.get("how", "reach"))
+    thing = str(ev(spec.get("to", "target")) or "")
+    thing = ctx.who(thing) if thing in ("actor", "target") else thing
+    out = {"moved": 0, "met": False, "through": "", "doing": "", "there": "", "how": how, "need": 0, "need_text": "",
+           "moved_text": "", "crossed_bad": "", "bad_trait": ""}
+    if board is None or not board.has(who) or (how not in ("stay",) and not board.area(thing)):
+        ctx.vars.update(out)
+        return 0
+    look = ctx.goal_look if ctx.goal_look is not None and ctx.goal_look.name == who and ctx.goal_look.board is board else \
+        goals._Look(ctx.ruleset, ctx.action, board, who, lambda n: _state_by_name(ctx, n))
+    within = _num(ev(spec.get("within", 1)))
+    g = {"how": how, "within": within, "whole": spec.get("whole") is not None and bool(ev(spec["whole"]))}
+    avoid = bool(ev(spec["avoid"])) if spec.get("avoid") is not None else bool(ctx.vars.get("avoiding"))
+    avoid = avoid and bool(look.avoid)
+    need = look.need(thing, within if how == "reach" else 0, avoid) if how in ("reach", "inside") else None
+    bm, r, met = look.plan(g, thing, max(0, steps), within, avoid)
+    after = look.after(bm)
+    bad = list(dict.fromkeys(look.bad(r)))
+    through = (" through " + ", ".join(bad)) if bad else ""
+    n = need if how in ("reach", "inside") else r["moved"]
+    cells = after.area(who)
+    lead = B_nearest(after.bm, cells) if cells else None
+    out.update(moved=r["moved"], met=bool(met), through=through, there=f"{lead[0] + 1},{lead[1] + 1}" if lead else "",
+               doing=(f"moves{through}" if r["moved"] else ""), need="" if n is None else n,
+               need_text="" if n is None else f"{n} {G.unit(look.g, n)}", moved_text=f"{r['moved']} {G.unit(look.g, r['moved'])}",
+               crossed_bad=" and ".join(look.bad(r)), bad_trait=look.trait.replace("_", " "), within=within)
+    ctx.vars.update(out)
+    ctx.there = after
+    ctx.last_plan = (bm, r, met, thing, look)
+    preview = ctx.preview or (spec.get("preview") is not None and bool(ev(spec["preview"])))
+    if not preview and r["moved"]:
+        board.bm["tokens"], board.bm["bodies"] = bm["tokens"], bm.get("bodies") or {}
+        board.landed(who, r)
+        ctx.there = None
+    return r["moved"]
+
+
+def B_nearest(bm, cells):
+    import battlemap as B
+    import grid as G
+    return B.nearest_in(bm, cells, U_mid(G.grid_of(bm), cells))
+
+
+def U_mid(g, cells):
+    import units as U
+    return U._mid(g, cells)
+
+
+def _table_pick(ctx, table_id, labels):
+    """A roll table (Tables/<name>.md) answers: the first choice its result names (else the first choice)."""
+    if not table_id:
+        return labels[0]
+    try:
+        import rolltables
+        got = str(rolltables.roll("{" + str(table_id) + "}", ctx.rng) or "")
+    except Exception:
+        return labels[0]
+    return next((l for l in labels if l.lower() in got.lower() or got.lower() in l.lower()), labels[0])
+
+
 def _state_by_name(ctx, name):
     """Someone's stats as this action has left them so far."""
     role = next((r for r in ("actor", "target") if ctx.names.get(r) == name), None)
@@ -1266,8 +1670,10 @@ def _state_by_name(ctx, name):
 
 def _move_on_board(t, spec, ctx, ev):
     """walk / flee: moves someone on the battle map. Remembers `moved` (cells), `contact` (a charge
-    reached its target), `crossed` (how many objects with the trait `trait` it crossed), and for
-    flee `crossed_groups` (groups run through) and `edge` (it hit the map's edge or a wall)."""
+    reached its target), `crossed` (how many objects with the trait `trait` it crossed), `through`
+    (" through South bog": their names, or ""), `doing` (the move told: its goal's "story", else
+    "moves[ through …]"; "" when it didn't move), and for flee `crossed_groups` (groups run through)
+    and `edge` (it hit the map's edge or a wall)."""
     import battlemap
     who = ctx.who(str(ev(spec.get("who", "actor"))))
     steps = int(_num(ev(spec.get("distance", 0))))
@@ -1285,11 +1691,17 @@ def _move_on_board(t, spec, ctx, ev):
         how = f"toward {charge}" if charge else str(ev(spec.get("how", "")))
         try:
             import goals
-            done = None if charge else goals.carry_out(ctx.ruleset, ctx.action, board, who, how, steps, lambda n: _state_by_name(ctx, n))
+            done = None if charge else goals.carry_out(ctx.ruleset, ctx.action, board, who, how, steps, lambda n: _state_by_name(ctx, n), ctx)
             out.update(done or board.go(who, how, steps, charge=charge))
         except battlemap.BattleError as e:
             raise RuleError(str(e))
     trait = spec.get("trait", "dangerous")
+    bad = [o["name"] for o in out["crossed"] if trait in o["traits"]]
+    through = (" through " + ", ".join(dict.fromkeys(bad))) if bad else ""
+    doing = str(out.get("story") or "").replace("{through}", through)
+    if not doing and out["moved"]:
+        doing = f"moves{through}" + (f" toward {out['toward']}" if out.get("toward") else "")
+    ctx.vars.update(through=through, doing=doing)
     ctx.vars.update(moved=out["moved"], contact=out["contact"],
                     crossed=sum(1 for o in out["crossed"] if trait in o["traits"]),
                     crossed_groups=len(out["crossed_groups"]), edge=out["edge"], met=bool(out.get("met", True)), toward=str(out.get("toward") or ""))
@@ -1314,11 +1726,13 @@ class ActionResult:
         self.effects = ctx.effects
         self.logs = ctx.logs
         self.tells = ctx.tells
+        self.stories = ctx.stories
         self.outcome = ctx.outcome
         self.answers = ctx.answers
         self.mod_notes = ctx.mod_notes
         self.actor_state = ctx.states["actor"]
         self.target_state = ctx.states["target"]
+        self.others = {n: st for n, st in ctx.others.items() if n not in (ctx.names["actor"], ctx.names["target"])}
         # places / the world the action changed: {role: state} (places.py saves them)
         self.spaces = {r: ctx.states[r] for r, before in ctx.space_orig.items()
                        if ctx.states.get(r) is not None and ctx.states[r] != before}
@@ -1347,9 +1761,11 @@ class ActionResult:
         line = head + (": " + " · ".join(parts) if parts else "")
         if self.outcome:
             line += f" → **{self.outcome}**"
-        extra = list(self.logs) + list(self.mod_notes)
+        extra = [STORY_MARK + s for s in self.stories] + list(self.logs) + list(self.mod_notes)
         quiet = getattr(self.ruleset, "quiet", set)()          # bookkeeping: fields and conditions with "in_log": false
         for e in self.effects:
+            if e["kind"] == "phase":                            # applied by the phase (phases.py), not a sheet change
+                continue
             if e.get("path") in quiet or e.get("condition") in quiet or (e["kind"] == "activate" and "activate" in quiet):
                 continue
             extra.append(describe_effect(e))
@@ -1358,9 +1774,16 @@ class ActionResult:
         return line
 
 
+STORY_MARK = "📖 "        # a story line under a roll (utils.strip_mechanics reads it)
+
+
 def describe_effect(e) -> str:
     if e["kind"] in ("note", "leave", "activate"):
         return e["text"]
+    if e["kind"] == "phase":
+        return {"write": e.get("text") or "", "checkpoint": "new checkpoint", "declare_winner": "declare the winner",
+                "end_if_lost": "check if a side has lost", "spawn": f"spawn {e.get('count')} from {e.get('what')}",
+                "use_action": f"use {e.get('action')}"}.get(e["step"], e["step"])
     if e["kind"] == "modify":
         if e.get("manual") and e.get("label"):
             return f"⚠ {e['name']}: {e['label']} (no sheet — track it yourself)"
@@ -1426,7 +1849,10 @@ def resolve_action(ruleset, action, actor_name, actor_state, target_name=None,
             ctx.logs.append(f"{action.name} needs {ctx.render(why)}")
             return ActionResult(ctx, None)
         try:
+            import reactions
+            reactions.fire(ctx, "start")
             value = evaluate(action.resolve, ctx)
+            reactions.fire(ctx, "end")
         except _Stop:
             return ActionResult(ctx, ctx.outcome)
         # Resolve any params that were never referenced but were provided
@@ -1537,3 +1963,362 @@ def stat_view(ruleset, name, state) -> dict:
         except Exception:
             continue
     return out
+
+
+# ----------------------------------------------------------------------
+# What a character's sheet says in prompts ("prompt" on sheet fields, traits and conditions)
+# ----------------------------------------------------------------------
+#   sheet field:  "prompt": false                    not sent
+#                 "prompt": [{"if": spec, "text": "You are strong"}, {"text": "…"}]   in words: the first that fits
+#                 "prompt": spec                     in words: a calculation that gives a text ("" = nothing)
+#   trait / condition, while the character has it:
+#                 "prompt": {"description": "Your hands shake.", "replace": false,   added to (or replacing) their description
+#                            "stats": {field: <as above>},                            how those fields read meanwhile
+#                            "name": "id" | "description" | false}                    how it's listed itself
+def _said_of(ruleset, name, state, how):
+    """The words for one field: a list of bands, or a text calculation. "" when nothing fits."""
+    from ruleset import Action
+    ctx = ActionContext(ruleset, Action("_prompt", {"name": "prompt"}), name, copy.deepcopy(state))
+    try:
+        if isinstance(how, list):
+            for band in how:
+                if not isinstance(band, dict):
+                    continue
+                if band.get("if") is None or evaluate(band["if"], ctx):
+                    return str(ctx.render(str(band.get("text") or ""))).strip()
+            return ""
+        v = evaluate(how, ctx)
+        return "" if v is None or v is False else str(ctx.render(str(v))).strip()
+    except Exception:
+        return ""
+
+
+_NOSET = object()
+
+
+def held_cards(ruleset, state):
+    """[(kind, id, runtime definition)]: their conditions, traits, then working equipped items, in sheet order."""
+    out = list(_held(ruleset, state))
+    try:
+        for k, e in itm.equipped_all(ruleset, state):
+            d = itm.definition(ruleset, e)
+            if isinstance(d, dict) and not itm.state_of(d, e)[2]:
+                out.append(("item", str(e.get("item") or k), d))
+    except Exception:
+        pass
+    return out
+
+
+def _held(ruleset, state):
+    """[(kind, id, definition)] for the traits and conditions they have, in sheet order."""
+    out = []
+    for kind, key, cat in (("condition", "conditions", ruleset.conditions), ("trait", "traits", getattr(ruleset, "traits", {}))):
+        for x in state.get(key) or []:
+            name = x.get("name") if isinstance(x, dict) else x
+            d = (cat or {}).get(name)
+            if isinstance(d, dict):
+                out.append((kind, name, d))
+    return out
+
+
+def stat_cards(ruleset) -> list:
+    """[("stat", field id, runtime definition)]: sheet fields with a "What it does" list ("modifiers"). Everyone
+    has every stat, so these count as held by everyone: "you are strong" only when the "if" holds."""
+    cached = getattr(ruleset, "_stat_cards", None)
+    if cached is not None:
+        return cached
+    out = []
+    for fid, f in (getattr(ruleset, "sheet_fields", {}) or {}).items():
+        if isinstance(f, dict) and isinstance(f.get("modifiers"), list) and f["modifiers"]:
+            out.append(("stat", fid, modifiers.runtime({"modifiers": f["modifiers"]})))
+    try:
+        ruleset._stat_cards = out
+    except Exception:
+        pass
+    return out
+
+
+def prompt_cards(ruleset, state) -> list:
+    """The cards that can change a prompt: what they hold (held_cards), then the stats' own lists."""
+    return held_cards(ruleset, state) + stat_cards(ruleset)
+
+
+def _for_prompt(band, prompt_id) -> bool:
+    """Does a card's text go into this prompt? (no "prompt": every one; prompt_id None: the usual turn prompt)"""
+    want = band.get("prompt")
+    return want in (None, "", "*") or want == (prompt_id or "turn")
+
+
+def card_lines(ruleset, name, state, prompt_id=None) -> list:
+    """[(key, text)]: the cards' own lines ("Add to a prompt", where "line") for this prompt, in sheet order.
+    key: "condition:id" / "trait:id" / "item:id", as a prompt's "order" names them."""
+    out = []
+    if not isinstance(state, dict):
+        return out
+    for kind, tid, d in prompt_cards(ruleset, state):
+        p = d.get("prompt") if isinstance(d.get("prompt"), dict) else {}
+        for band in modifiers.describe_bands(p):
+            if band.get("where") != "line" or not _for_prompt(band, prompt_id):
+                continue
+            text = _said_of(ruleset, name, state, [{k: v for k, v in band.items() if k not in ("replace", "where", "prompt")}])
+            if text:
+                out.append((f"{kind}:{tid}", text))
+    return out
+
+
+def used_prompt(ruleset, name, state):
+    """The prompt a card makes their turns use instead of the usual one ("Use another prompt"), or None."""
+    if not isinstance(state, dict):
+        return None
+    from ruleset import Action
+    for kind, tid, d in prompt_cards(ruleset, state):
+        for u in d.get("use_prompt") or []:
+            if u.get("if") is None:
+                return u["prompt"]
+            ctx = ActionContext(ruleset, Action("use_prompt", {}), name, state)
+            try:
+                if evaluate(u["if"], ctx):
+                    return u["prompt"]
+            except (RuleError, _Missing):
+                continue
+    return None
+
+
+def prompt_view(ruleset, name, state, prompt_id=None) -> dict:
+    """{"state": the stats to show (hidden and worded fields left out), "lines": [sentences],
+    "add": [description lines], "replace": text or None}, for one prompt (None: the usual turn prompt)."""
+    if not isinstance(state, dict):
+        return {"state": state, "lines": [], "add": [], "replace": None}
+    fields = getattr(ruleset, "sheet_fields", {}) or {}
+    how = {k: f["prompt"] for k, f in fields.items() if isinstance(f, dict) and "prompt" in f and f["prompt"] is not True}
+    add, replace, named, stat_lines = [], None, {}, []
+    for kind, tid, d in prompt_cards(ruleset, state):
+        p = d.get("prompt") if isinstance(d.get("prompt"), dict) else {}
+        for k, v in (p.get("stats") or {}).items():
+            how.setdefault("\0" + k, v)                     # the first trait/condition to say so wins
+        for band in modifiers.describe_bands(p):          # added to (or instead of) their description
+            if band.get("where") == "line" or not _for_prompt(band, prompt_id):
+                continue                                   # (its own line: card_lines; another prompt's)
+            text = _said_of(ruleset, name, state, [{k: v for k, v in band.items() if k not in ("replace", "where", "prompt")}])
+            if band.get("where") == "stats" and text:      # a line with their stats instead
+                stat_lines.append(text if text[-1:] in ".!?…" else text + ".")
+            elif band.get("replace"):
+                replace = text if replace is None and text else replace
+            elif text:
+                add.append(text)
+        if "name" in p:
+            named[(kind, tid)] = p["name"]
+    for k in [k[1:] for k in how if k.startswith("\0")]:
+        how[k] = how.pop("\0" + k)
+    shown, lines = dict(state), []
+    for k, h in how.items():
+        if k not in shown and k not in fields:
+            continue
+        shown.pop(k, None)
+        if h is False:
+            continue
+        said = _said_of(ruleset, name, state, h)
+        if said:
+            lines.append(said if said[-1:] in ".!?…" else said + ".")
+    for kind, key in (("condition", "conditions"), ("trait", "traits")):
+        if not isinstance(shown.get(key), list) or not any(k == kind for k, _ in named):
+            continue
+        out = []
+        for x in shown[key]:
+            tid = x.get("name") if isinstance(x, dict) else x
+            mode = named.get((kind, tid), "id")
+            if mode is False:
+                continue
+            if mode == "description":
+                d = (ruleset.conditions if kind == "condition" else ruleset.traits).get(tid) or {}
+                out.append(d.get("description") or tid)
+            elif isinstance(mode, dict):                   # its own text
+                out.append(_said_of(ruleset, name, state, [{"text": mode.get("text") or ""}]) or tid)
+            else:
+                out.append(x)
+        shown[key] = out
+    return {"state": shown, "lines": lines + stat_lines, "add": add, "replace": replace}
+
+
+# ---------------------------------------------------------------------------
+# "list": characters at the table, each written your way
+#   {"type": "list", "of": "friends" | "foes" | "any" | [group ids], "others": true (leave out the one asking),
+#    "if": spec (actor = the one listed, target = the one asking), "text": "{name} ({description})", "sep": ", "}
+# In "text": {name}, {description} (their sheet's text, as their traits change it, without its last full stop), {group}, {actor.<stat>}, {target…}.
+# Nobody fits: "" (so a line that reads it can be left out).
+# ---------------------------------------------------------------------------
+LIST_OF = catalog.choices_of("list", "of")
+
+
+def _list_spec(spec, ctx):
+    """Characters in play (and map objects, with "of": "objects" / "everything") that fit, each
+    written with "text" and joined with "sep"; "as": "names" gives the list of names instead.
+    Each one exposes {name}, {description}, {group}, {relation}, {kind}, {traits}, {note}, {owner},
+    and on a battle map {distance}, {direction}, {where} and {nearest_foe} (measured from "from":
+    the one asking, or "there": where the last plan_move would leave them)."""
+    asker = ctx.names.get("actor")
+    of = spec.get("of", "any")
+    board = ctx.board
+    if spec.get("from") == "there" and ctx.there is not None:
+        board = ctx.there
+    frm = asker if spec.get("from") in (None, "there") else ctx.who(str(ctx.render(str(spec["from"]))))
+    rows = []
+    if of not in ("objects",):
+        for c in LIST_SOURCE(asker) or []:
+            name = c.get("name")
+            if spec.get("others", True) is not False and name == asker:
+                continue
+            rel = c.get("relation")
+            if of == "friends" and rel != "friend" or of == "foes" and rel != "foe":
+                continue
+            if isinstance(of, list) and c.get("group") not in of:
+                continue
+            rows.append({"name": name, "state": c.get("state"), "relation": rel or "", "group": c.get("group") or "",
+                         "description": (c.get("description") or "").strip().rstrip(".").strip(), "kind": "character",
+                         "traits": "", "note": "", "owner": ""})
+    if of in ("objects", "everything") and board is not None:
+        for o in board.bm.get("objects") or []:
+            if spec.get("kind") and o.get("kind") != spec["kind"]:
+                continue
+            if spec.get("trait") and spec["trait"] not in (o.get("traits") or []):
+                continue
+            rows.append({"name": o["name"], "state": None, "relation": "", "group": "", "description": o.get("note") or "",
+                         "kind": o.get("kind") or "", "traits": ", ".join(o.get("traits") or []), "note": o.get("note") or "",
+                         "owner": _board_more("held", board, frm, o["name"], ctx) if frm and board.has(frm) else ""})
+    near = set(board.nearest(frm)) if board is not None and frm and board.has(frm) else set()
+    on_map = board is not None and frm and board.has(frm)
+    if on_map and any(r["kind"] != "character" for r in rows):
+        cap = (ctx.ruleset.data.get("battlemap") or {}).get("capture")
+        take, contest = board.stakes(frm, cap.get("range", 1), cap.get("trait")) if isinstance(cap, dict) else ({}, {})
+        foe = next(iter(board.nearest(frm, seen=False)), None)
+        at = board.foes_at(frm, cap) if isinstance(cap, dict) else {}
+        for r in rows:
+            if r["kind"] != "character":
+                r["contested"] = bool(at.get(r["name"]))
+                r["would_take"] = r["name"] in take
+                r["contested_by"] = _and_names(contest.get(r["name"]) or [])
+                r["hides_you"] = bool(foe) and _hides(board, frm, foe, r["name"])
+    seen_only = spec.get("seen") is not None and bool(evaluate(spec["seen"], ctx))
+    for r in rows:
+        d = board.distance(frm, r["name"]) if board is not None and frm and board.has(frm) and board.area(r["name"]) else None
+        r["distance"] = "" if d is None else d
+        r["direction"] = _board_more("direction", board, frm, r["name"], ctx) if d is not None else ""
+        r["where"] = _where_words(board, frm, r["name"]) if d is not None else ""
+        r["nearest_foe"] = r["name"] in near
+        r["seen"] = True if board is None or not board.has(r["name"]) or not frm or not board.has(frm) else board.sees(frm, r["name"])
+        both = board is not None and frm and board.has(frm) and board.has(r["name"]) and r["kind"] == "character"
+        r["sees_you"] = bool(both and board.sees(r["name"], frm))
+        r["you_are_closest"] = bool(both and d is not None and not any(
+            board.distance(r["name"], o) < d and board.sees(r["name"], o) for o in board.foes(r["name"]) if o != frm))
+    if on_map and any(r["kind"] != "character" for r in rows):
+        import battlemap as Bm
+        import grid as G
+        g = G.grid_of(board.bm)
+        here = {o["name"] for o in Bm.areas_at(board.bm, *board.bm["tokens"][frm])} if frm in board.bm["tokens"] else set()
+        names = {**{k: "" for k in ()}, **Bm.TRAIT_WORDS}
+        cfg = (ctx.ruleset.data.get("battlemap") or {}).get("traits")
+        mine = {str(k): (v or {}).get("name") or k for k, v in cfg.items()} if isinstance(cfg, dict) else {}
+        for r in rows:
+            o = next((o for o in board.bm["objects"] if o["name"] == r["name"]), None) if r["kind"] != "character" else None
+            if o is None:
+                continue
+            r["size"] = (f"{len(o['cells'])} {G.unit(g, len(o['cells']))}" if o.get("cells") and len(o["cells"]) > 1
+                         else f"{o['w']}×{o['h']}" if not o.get("cells") and o["w"] * o["h"] > 1 else "")
+            r["trait_names"] = ", ".join(names[t] if t in names else str(mine.get(t, t)).lower() for t in o["traits"])
+            r["owner_name"] = ctx.ruleset.category_name(o["owner"]) if o.get("owner") else ""
+            r["you_are_in"] = o["name"] in here
+        cards = {str(k): v for k, v in cfg.items() if isinstance(v, dict) and isinstance(v.get("modifiers"), list)} \
+            if isinstance(cfg, dict) else {}
+        if cards:                                          # the map traits' (or kinds') own "What it does"
+            from ruleset import Action
+            for r in rows:
+                if r["kind"] == "character":
+                    continue
+                o = next((o for o in board.bm["objects"] if o["name"] == r["name"]), None)
+                ids = [t for t in [*(o.get("traits") or []), o.get("kind")] if t in cards] if o else []
+                notes = []
+                for t in dict.fromkeys(ids):
+                    for m in cards[t]["modifiers"]:
+                        if not isinstance(m, dict) or m.get("type") != "around" or not m.get("text"):
+                            continue
+                        rc = ActionContext(ctx.ruleset, Action("around", {}), asker, ctx.states.get("actor"))
+                        rc.vars.update(ctx.vars)
+                        rc.vars.update({k: v for k, v in r.items() if k != "state"})
+                        rc._board = board
+                        try:
+                            if m.get("if") is not None and not evaluate(m["if"], rc):
+                                continue
+                            notes.append(str(rc.render(str(m["text"]))).strip())
+                        except (RuleError, _Missing):
+                            continue
+                r["card_notes"] = "; ".join(n for n in notes if n)
+                if r["card_notes"]:
+                    ctx.card_noted = (getattr(ctx, "card_noted", None) or set()) | {r["name"]}
+    for r in rows:
+        r.setdefault("card_notes", "")
+    if seen_only:
+        rows = [r for r in rows if r["seen"]]
+    if spec.get("sort") == "map" and board is not None:        # the battle map's own order
+        at = {n: i for i, n in enumerate(board.bm.get("tokens") or {})}
+        at.update({o["name"]: len(at) + i for i, o in enumerate(board.bm.get("objects") or [])})
+        rows.sort(key=lambda r: at.get(r["name"], len(at) + 999))
+    if spec.get("sort") == "distance":
+        rows.sort(key=lambda r: (r["distance"] == "", r["distance"] if r["distance"] != "" else 0, r["name"]))
+    out, names = [], []
+    most = None if spec.get("max") is None else int(_num(evaluate(spec["max"], ctx)))
+    for r in rows:
+        if most is not None and len(names) >= most:
+            break
+        sub = ActionContext(ctx.ruleset, ctx.action, r["name"], r["state"], asker, ctx.states.get("actor"))
+        sub.vars.update(ctx.vars)
+        sub.vars.update({k: v for k, v in r.items() if k != "state"})
+        sub._board = board if board is not None else ...
+        sub.preview, sub.there, sub.goal_look = ctx.preview, ctx.there, ctx.goal_look
+        try:
+            if spec.get("if") is not None and not evaluate(spec["if"], sub):
+                continue
+            txt = spec.get("text") or "{name}"
+            line = str(sub.render(txt) if isinstance(txt, str) else evaluate(txt, sub) or "").strip()
+        except (RuleError, _Missing):
+            continue
+        names.append(r["name"])
+        if line:
+            out.append(line)
+    if spec.get("as") == "names":
+        return names
+    sep = str(spec.get("sep", ", "))
+    if spec.get("last_sep") is not None and len(out) > 1:
+        return sep.join(out[:-1]) + str(spec["last_sep"]) + out[-1]
+    return sep.join(out)
+
+
+def _where_words(board, me, target) -> str:
+    """'3 squares north-east', 'next to you (west)', 'its edge is next to you (south)': between the
+    nearest bodies (as the Around you list says it)."""
+    import battlemap as Bm
+    import grid as G
+    import units as Un
+    bm, g = board.bm, G.grid_of(board.bm)
+    mine, area = Un.bodies_of(bm, me), Bm.area_of(bm, target)
+    if not mine or not area:
+        return ""
+    a, b = min(((p, Bm.nearest_in(bm, area, p)) for p in mine), key=lambda t: (G.distance(g, *t), t))
+    return Bm.where_text(bm, a, b) if target in bm["tokens"] else Bm.where_area(bm, a, area)
+
+
+def _and_names(names) -> str:
+    return " and ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else "".join(names)
+
+
+def _hides(board, me, foe, thing) -> bool:
+    """Does `thing` stand between `me` and `foe` (half of me or more behind it, within 3)?"""
+    import grid as G
+    g = G.grid_of(board.bm)
+    area, foes, mine = {tuple(c) for c in board.area(thing)}, board.area(foe), board.area(me)
+    if not area or not foes or not mine:
+        return False
+    n = 0
+    for c in mine:
+        src = min(foes, key=lambda o: (G.distance(g, c, o), o))
+        n += tuple(c) not in area and any(tuple(q) in area and G.distance(g, c, q) <= 3 for q in G.line(g, c, src)[1:-1])
+    return n >= len(mine) / 2

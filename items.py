@@ -217,3 +217,28 @@ def summary_lines(ruleset, state) -> list[str]:
             bits.append(v["state"])
         out.append(f"- {key}" + (f" ({'; '.join(bits)})" if bits else ""))
     return out
+
+
+# -- who may use an item ("who": a yes/no formula over the one carrying it; "who_text": said when refused) --
+def allowed(ruleset, item_id_or_entry, name, state) -> bool:
+    """May `name` (with `state`) carry and use this item? An item without "who" is for everyone."""
+    entry = item_id_or_entry if isinstance(item_id_or_entry, dict) else {"item": item_id_or_entry}
+    who = definition(ruleset, entry).get("who")
+    if who is None:
+        return True
+    from rules_engine import value_of
+    from ruleset import Action
+    try:
+        return bool(value_of(ruleset, Action("item", {}), who, name, state or {}))
+    except Exception:            # a formula that can't be worked out here doesn't stop anyone
+        return True
+
+
+def refused(ruleset, name, state) -> list[str]:
+    """What `name` carries but may not use, said in words."""
+    out = []
+    for key, entry in carried(state).items():
+        if isinstance(entry, dict) and not allowed(ruleset, entry, name, state):
+            d = definition(ruleset, entry)
+            out.append(f"{name} can't use {d.get('name') or key}" + (f": {d['who_text']}" if d.get("who_text") else "") + ".")
+    return out

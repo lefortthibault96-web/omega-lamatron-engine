@@ -4,8 +4,8 @@ copy_of: Brutes
 profile: brutes
 turnip28:
   category: red
-  models: 6
-  panic: 0
+  models: 4
+  panic: 2
   move: 6
   attacks: 2
   inaccuracy: 5
@@ -15,12 +15,14 @@ turnip28:
   smoke: 0
   range: 18
   command: 0
-  leash: 0
-  weapon: close combat
-  commander: ''
+  leash: 6
+  weapon: ''
+  commander: Redbeard The Bloodthirsty
   conditions: []
   traits: [coherency, follower, fearless]
   follow: ''
+  items:
+    Close Combat Weapons: {item: close_combat, equipped: true}
 battle: long_march
 battle_unit: 5
 ---

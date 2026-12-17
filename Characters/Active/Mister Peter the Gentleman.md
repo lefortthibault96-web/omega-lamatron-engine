@@ -16,11 +16,13 @@ turnip28:
   range: 6
   command: 3
   leash: 0
-  weapon: pistols
+  weapon: ''
   commander: ''
   conditions: []
   traits: [officer, snob]
   follow: ''
+  items:
+    Pistols and Sabres: {item: pistols_sabres, equipped: true}
 battle: long_march
 battle_unit: 10
 ---

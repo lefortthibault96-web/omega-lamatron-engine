@@ -9,6 +9,8 @@
 # Nothing here knows about a specific ruleset.
 
 import json
+
+import wording
 from rich.console import Console
 
 console = Console()
@@ -87,7 +89,7 @@ def build_intent_schema(ruleset, choices_by_action: dict, targets: list[str] | N
 
 def build_intent_messages(*, speaker, system_text, user_head, actions_text, gm_input,
                           forced_action=None, targets=None, ways="", around=None, speed=0,
-                          ask=True, can_move=True, talk=True, comment="") -> list[dict]:
+                          ask=True, can_move=True, talk=True, comment="", rules=None, show_around=True) -> list[dict]:
     """Messages for the decide call.
 
     `system_text` and `user_head` are the shared prompt head (instructions, rules,
@@ -118,9 +120,9 @@ def build_intent_messages(*, speaker, system_text, user_head, actions_text, gm_i
            "something, or in a direction (north, north-east…). Write it in 'move'.\n"
            if around is not None and can_move else "")
         + "\n"
-        + ("### Around you (battle map: 1 square ≈ one step; north is up)\n"
-           + ("\n".join(f"- {a}" for a in around) or "- nothing else is on the map") + "\n\n"
-           if around is not None else "")
+        + (f"### {wording.say(rules, 'around_heading')}\n"
+           + ("\n".join(f"- {a}" for a in around) or f"- {wording.say(rules, 'around_empty')}") + "\n\n"
+           if around is not None and show_around else "")
         + (f"Your target must be one of: {', '.join(targets)} (or empty).\n\n" if targets else "")
         + f"The GM says:\n{gm_input or '(nothing — it is your move)'}\n\n"
         f"You are {speaker}. {choose}\n"

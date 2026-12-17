@@ -13,6 +13,9 @@
 #   far     also when it can't be reached this time (then it's a step that way)
 #   once    nothing to do when it's already so for one of them (in command range of any officer)
 #   held    false: not the ones your side already holds        max  at most so many, nearest first
+#   story   how the move is told: {"met": "moves{through} and takes {goal}", "short": "heads for {goal}"}
+#           ("short": not there yet; one text: both). After a move, `walk` sets `doing` to it, and
+#           `through` to " through South bog" (the bad ground crossed, or "").
 #
 # Going round: when a move would cross bad ground, the same goal is offered once more, going round
 # it ("take Objective 5, avoiding dangerous terrain"), and the first one says how much longer that
@@ -33,12 +36,28 @@
 import copy
 import math
 
+import applies
 import grid as G
 import threats as _threats
 import units as U
+import wording
 from threats import Threats
 
 STILL = {"moved": 0, "contact": False, "crossed": [], "enter": [], "leave": []}
+
+# A goal built from steps (the other fields above are the older way, still read):
+#   "take": {"text": "take {goal}",
+#            "candidates": {"type": "list", "of": "objects", "kind": "objective", "sort": "distance", "max": 3, …},
+#            "offer_if": spec (once, for the one moving: the goal is offered at all),
+#            "steps": [ {"type": "plan_move", "how": "reach", "to": "{goal}", "distance": "{distance}"},
+#                       {"type": "if", …, "then": {"type": "skip"}},          (don't offer this one)
+#                       {"type": "set_var", "name": "story", "value": "moves{through} and takes {goal}"},
+#                       {"type": "formula", "name": "move_facts"} ],           (its "say" lines: the option's text)
+#            "applies_to": …}
+# The steps run for each candidate, looking ahead (nobody moves): {goal} is the candidate, and
+# {distance}, {sure}, {most}, {range} ("" : none) and {any_target} come from the move's parameter.
+# When the move is made they run again in the action itself (so they can change sheets), and the
+# planned move is made.
 HOWS = ("reach", "inside", "aim", "cover", "away", "stay")
 
 
@@ -92,12 +111,77 @@ def avoiding(rs) -> dict | None:
     return None if a is False else {**AVOID, **{k: v for k, v in a.items() if v}} if isinstance(a, dict) else dict(AVOID)
 
 
+def goal_ids(rs, action, ch) -> list[str]:
+    """The goals a move parameter offers: its own list, or with "goals": true, every goal whose
+    "applies_to" fits the action (in the order of the goals), less the action's "goals_except"."""
+    names = ch.get("goals") if isinstance(ch, dict) else None
+    if isinstance(names, list):
+        return [str(n) for n in names]
+    if names is not True or action is None:
+        return []
+    skip = set(ch.get("goals_except") or [])
+    return [gid for gid, g in defs(rs).items()
+            if gid not in skip and isinstance(g.get("applies_to"), dict) and applies.matches(rs, action, g["applies_to"], unknown=True)]
+
+
+def is_steps(g) -> bool:
+    return isinstance(g, dict) and isinstance(g.get("steps"), (list, dict))
+
+
+def _steps(g):
+    st = g.get("steps")
+    return {"type": "sequence", "steps": st} if isinstance(st, list) else st
+
+
+def _things_new(look, g):
+    """The candidates' names (on the map), and how many to keep."""
+    if not isinstance(g.get("candidates"), dict):
+        return [look.name], 1                     # no candidates: about the one moving
+    cand = dict(g["candidates"])
+    most = cand.pop("max", None)
+    cand["as"] = "names"
+    names = look.val(cand, None, []) or []
+    names = [n for n in dict.fromkeys(names) if look.board.area(n)]
+    return names, int(look.val(most, None, 3)) if most is not None else 3
+
+
+def _run(look, g, thing, gv, avoid):
+    """The goal's steps for one candidate, looking ahead: (said, (bm, r, met), vars) or None (skipped)."""
+    from rules_engine import ActionContext, RuleError, _Missing, _Skip, evaluate
+    b = look.board
+    tgt = thing if b.has(thing) else None
+    st = look.state_of(tgt) if tgt else None
+    ctx = ActionContext(look.rs, look.action, look.name, copy.deepcopy(look.state_of(look.name)), tgt, copy.deepcopy(st))
+    ctx._board, ctx.preview, ctx.goal_look = b, True, look
+    ctx.vars.update(gv, goal=thing, avoiding=bool(avoid))
+    try:
+        evaluate(_steps(g), ctx)
+    except _Skip:
+        return None
+    except (RuleError, _Missing, TypeError, KeyError, ZeroDivisionError):
+        return None
+    plan = ctx.last_plan[:3] if ctx.last_plan else (b.bm, dict(STILL), True)
+    return ctx.said, plan, ctx.vars
+
+
+def _goal_vars(look, dist, sure, most, rng):
+    return {"distance": dist, "sure": sure, "most": most, "range": "" if rng is None else rng, "any_target": look.any_target}
+
+
 def label(g, thing) -> str:
     return str(g.get("text") or "{goal}").replace("{goal}", thing)
 
 
+def story(g, thing, met) -> str:
+    """How the move is told ("moves{through} and takes Objective 4"), or "" when the goal says nothing."""
+    s = g.get("story")
+    if isinstance(s, dict):
+        s = s.get("met" if met else "short") or s.get("met") or s.get("short")
+    return str(s).replace("{goal}", thing) if isinstance(s, str) and s.strip() else ""
+
+
 def validate(rs) -> list[str]:
-    return _threats.validate(rs) + _validate(rs)
+    return _threats.validate(rs) + _validate(rs) + wording.validate(rs)
 
 
 def _validate(rs) -> list[str]:
@@ -118,6 +202,20 @@ def _validate(rs) -> list[str]:
         if not isinstance(g, dict):
             out.append(f"{w} must be an object")
             continue
+        if is_steps(g):
+            if not isinstance(g.get("text"), str) or not g["text"].strip():
+                out.append(f"{w} needs a text, like \"take {{goal}}\"")
+            elif g["text"] in seen:
+                out.append(f"{w} has the same text as {seen[g['text']]}")
+            else:
+                seen[g["text"]] = k
+            for key in ("candidates", "offer_if"):
+                if g.get(key) is not None:
+                    rs._validate_spec(g[key], f"{w}, {key}", out)
+            rs._validate_spec(_steps(g), f"{w}, steps", out)
+            if g.get("applies_to") is not None:
+                applies.validate(rs, w, g["applies_to"], out)
+            continue
         if not isinstance(g.get("text"), str) or not g["text"].strip():
             out.append(f"{w} needs a text, like \"take {{goal}}\"")
         elif g["text"] in seen:
@@ -133,13 +231,26 @@ def _validate(rs) -> list[str]:
         for key in ("within", "if"):
             if g.get(key) is not None:
                 rs._validate_spec(g[key], f"{w}, {key}", out)
+        if g.get("applies_to") is not None:
+            applies.validate(rs, w, g["applies_to"], out)
+        st = g.get("story")
+        if st is not None and not isinstance(st, str) and not (isinstance(st, dict) and set(st) <= {"met", "short"}
+                                                               and all(isinstance(v, str) for v in st.values())):
+            out.append(f"{w}: story must be a text, or {{\"met\": text, \"short\": text}}")
     return out
 
 
-def validate_choices(rs, where, ch, problems):
+def validate_choices(rs, where, ch, problems, action=None):
     names = ch.get("goals")
-    if not isinstance(names, list) or not names:
-        problems.append(f"{where}: goals must be a list of goal ids")
+    if names is True:                      # every goal that applies to the action
+        names = goal_ids(rs, action, ch) if action is not None else list(defs(rs))
+        ex = ch.get("goals_except")
+        if ex is not None and (not isinstance(ex, list) or not all(isinstance(x, str) for x in ex)):
+            problems.append(f"{where}: goals_except must be a list of goal ids")
+        else:
+            problems += [f"{where}: goals_except: no goal {n!r}" for n in ex or [] if n not in defs(rs)]
+    elif not isinstance(names, list) or not names:
+        problems.append(f"{where}: goals must be a list of goal ids, or true (every goal that applies to the action)")
         return
     problems += [f"{where}: no goal {n!r} (battlemap goals)" for n in names if n not in defs(rs)]
     if ch.get("needs_target") and ch.get("range") is None:
@@ -166,7 +277,8 @@ class _Look:
         self.side = (board.infos.get(name) or {}).get("side")
         self.reaches, self.memo = {}, ({}, {}, {})
         self.threats = Threats(rs, name, state_of)
-        self.before = self.threats.of(board) if self.threats.on else ([], [])
+        self.threats.look = self
+        self.before = self.threats.state(board) if self.threats.on else {}
         ch = next((d["choices"] for d in action.params.values() if isinstance(d.get("choices"), dict) and d["choices"].get("goals")), {})
         self.any_target = bool(ch.get("any_target") is not None and self.val(ch["any_target"], None, False))
         self.foe_info = ch.get("foe_info")
@@ -408,9 +520,12 @@ def options(rs, action, ch, board, name, state_of, orders="", pname=None) -> Goa
     sure, most = int(look.val(ch.get("sure"), None, dist)), int(look.val(ch.get("most"), None, dist))
     rng = look.val(ch["range"], None, 0) if ch.get("range") is not None else None
     only = ch.get("only_if") or {}
-    for gid in ch.get("goals") or []:
+    for gid in goal_ids(rs, action, ch):
         g, kept = defs(rs).get(gid), 0
         if not g:
+            continue
+        if is_steps(g):
+            _options_new(look, g, gid, out, pairs, orders, only, ch, dist, sure, most, rng)
             continue
         how = g.get("how", "reach")
         things = _things(look, g)
@@ -454,27 +569,73 @@ def options(rs, action, ch, board, name, state_of, orders="", pname=None) -> Goa
                 out.facts[out[-1]] += ", no way to avoid it" + ("" if how in ("reach", "inside") and n2 is None else " this time")
                 continue
             n2 = n2 if how in ("reach", "inside") else r["moved"]
-            out.facts[out[-1]] += f", avoiding it makes it {n2} {G.unit(look.g, n2)}" if n2 > n and how != "away" else ", it can be avoided"
+            out.facts[out[-1]] += ", " + (wording.say(rs, "avoid_longer", squares=f"{n2} {G.unit(look.g, n2)}") if n2 > n and how != "away" else wording.say(rs, "avoid_can"))
             pairs[label(g, thing)] = look.avoid["text"].replace("{move}", label(g, thing))
             out.append(look.avoid["text"].replace("{move}", label(g, thing)))
             out.facts[out[-1]] = _fact(look, g, thing, n2, dist, sure, most, rng, bm, r, met)
     return out.folded(pairs) if pname and avoid_param(action, pname) else out
 
 
+def _options_new(look, g, gid, out, pairs, orders, only, ch, dist, sure, most, rng):
+    if g.get("offer_if") is not None and not look.val(g["offer_if"], None, False):
+        return
+    things, kept_max = _things_new(look, g)
+    gv, kept, rs = _goal_vars(look, dist, sure, most, rng), 0, look.rs
+    for thing in things:
+        if kept >= kept_max and thing.lower() not in orders.lower():
+            continue
+        if only.get(gid) is not None and not look.val(only[gid], thing, True):
+            continue
+        res = _run(look, g, thing, gv, False)
+        if res is None:
+            continue
+        said, (bm, r, met), v = res
+        if ch.get("needs_target") and rng is not None and not look.shoots(bm, rng):
+            continue
+        how = v.get("how", "reach")
+        out.append(label(g, thing))
+        out.facts[out[-1]] = "; ".join(x for x in said if x)
+        kept += 1
+        bad = look.bad(r) if look.avoid else []
+        if not bad:
+            continue
+        stuck = {o["name"] for o in look.inside()}
+        if set(bad) <= stuck:
+            out.facts[out[-1]] += ", you're standing in it"
+            continue
+        within = v.get("within", 1)
+        n2 = look.need(thing, within if how == "reach" else 0, True) if how in ("reach", "inside") else 0
+        res2 = _run(look, g, thing, gv, True) if n2 is not None else None
+        ok = False
+        if res2 is not None:
+            said2, (bm2, r2, met2), v2 = res2
+            ok = r2["moved"] and (how in ("reach", "inside") or met2) and not set(look.bad(r2)) - stuck
+        if not ok:
+            out.facts[out[-1]] += ", no way to avoid it" + ("" if how in ("reach", "inside") and n2 is None else " this time")
+            continue
+        n = 0 if how in ("away", "stay") else (v.get("need") or 0)
+        n2 = n2 if how in ("reach", "inside") else r2["moved"]
+        out.facts[out[-1]] += ", " + (wording.say(rs, "avoid_longer", squares=f"{n2} {G.unit(look.g, n2)}") if n2 > n and how != "away" else wording.say(rs, "avoid_can"))
+        pairs[label(g, thing)] = look.avoid["text"].replace("{move}", label(g, thing))
+        out.append(look.avoid["text"].replace("{move}", label(g, thing)))
+        out.facts[out[-1]] = "; ".join(x for x in said2 if x)
+
+
 def _fact(look, g, thing, n, dist, sure, most, rng, bm, r, met) -> str:
-    how, bits = g.get("how", "reach"), []
+    how, bits, rs = g.get("how", "reach"), [], look.rs
     sq = lambda k: f"{k} {G.unit(look.g, k)}"                                          # noqa: E731
+    say = lambda key, **v: wording.say(rs, key, **v)                                   # noqa: E731
     if how in ("reach", "inside", "aim", "cover"):
-        bits.append("you're there already" if not r["moved"] and met else
-                    f"{sq(n)}, you get there" if n <= sure and met else
-                    f"{sq(n)}, you probably get there" if n <= dist and met else
-                    f"{sq(n)}, only with a lucky roll" if n <= most and most > dist else
-                    f"{sq(n)}, about {max(2, math.ceil(n / max(1, dist)))} goes")
+        bits.append(say("there_already") if not r["moved"] and met else
+                    say("get_there", squares=sq(n)) if n <= sure and met else
+                    say("probably", squares=sq(n)) if n <= dist and met else
+                    say("lucky", squares=sq(n)) if n <= most and most > dist else
+                    say("goes", squares=sq(n), goes=max(2, math.ceil(n / max(1, dist)))))
     elif how == "away":
-        bits.append(f"up to {sq(r['moved'])}")
+        bits.append(say("away", squares=sq(r['moved'])))
     o = next((o for o in bm["objects"] if o["name"] == thing), None)
     if o and o.get("owner") is not None:
-        bits.append("yours" if o["owner"] == look.side else "held by the enemy")
+        bits.append(say("yours") if o["owner"] == look.side else say("held_by_enemy"))
     b = look.after(bm)
     bits += _stakes(look, b, thing)
     foe = look.closest_foe(b, seen=rng is not None, like=thing)
@@ -489,17 +650,17 @@ def _fact(look, g, thing, n, dist, sure, most, rng, bm, r, met) -> str:
         d = b.distance(look.name, foe)
         it = "them" if foe == thing else foe
         wanted = thing in b.bm["tokens"] and thing in b.foes(look.name) and how in ("aim", "reach")      # (they went for that one)
-        bits.append(f"then {d} from the nearest enemy" if rng is None else
-                    f"then you shoot {foe} at {d}, the closest target{look.about(foe, b)}: you can't shoot {thing}" if d <= rng and wanted and foe != thing else
-                    f"then you shoot {it} at {d}{look.about(foe, b)}" if d <= rng else f"then nobody in range (nearest enemy at {d})")
+        bits.append(say("then_far", distance=d) if rng is None else
+                    say("then_shoot_closest", foe=foe, distance=d, about=look.about(foe, b), thing=thing) if d <= rng and wanted and foe != thing else
+                    say("then_shoot", it=it, distance=d, about=look.about(foe, b)) if d <= rng else say("nobody_in_range", distance=d))
     elif rng is not None:
-        bits.append("then nobody in sight to shoot")
+        bits.append(say("nobody_in_sight"))
     if how != "cover" and any(look.hidden(b, c["name"]) for c in U.with_trait(bm, "cover")):
-        bits.append("in cover")
+        bits.append(say("in_cover"))
     bits += look.threats.after(look.before, b)
     bad = look.bad(r)
     if bad:
-        bits.append(f"WARNING: crosses {' and '.join(bad)} ({look.trait.replace('_', ' ')})")
+        bits.append(say("crosses", objects=" and ".join(bad), trait=look.trait.replace("_", " ")))
     return "; ".join(bits)
 
 
@@ -516,6 +677,20 @@ def _stakes(look, b, thing) -> list[str]:
                   for o, who in contest.items() if says.get("contest")]
 
 
+def _walk_types(spec, t):
+    """Every step of type t inside a spec."""
+    out = []
+    if isinstance(spec, dict):
+        if spec.get("type") == t:
+            out.append(spec)
+        for v in spec.values():
+            out += _walk_types(v, t)
+    elif isinstance(spec, list):
+        for v in spec:
+            out += _walk_types(v, t)
+    return out
+
+
 def find(rs, board, text):
     """(goal, thing, going round?) for an option's label, or None when it isn't one."""
     t, a = " ".join(str(text or "").lower().split()), avoiding(rs)
@@ -529,17 +704,49 @@ def find(rs, board, text):
     return None
 
 
-def carry_out(rs, action, board, name, text, steps, state_of):
+def _carry_new(look, g, thing, steps, avoid, ctx):
+    """A goal built from steps, for real: its steps run in the action (they may change sheets); the
+    move they plan is made by carry_out. (bm, r, met, story)."""
+    from rules_engine import ActionContext, RuleError, _Skip, evaluate
+    if ctx is None:
+        tgt = thing if look.board.has(thing) else None
+        ctx = ActionContext(look.rs, look.action, look.name, copy.deepcopy(look.state_of(look.name)), tgt,
+                            copy.deepcopy(look.state_of(tgt)) if tgt else None)
+        ctx._board = look.board
+    keep = (dict(ctx.vars), ctx.preview, ctx.goal_look, ctx.there, ctx.last_plan, len(ctx.said))
+    ctx.vars.update(_goal_vars(look, int(steps), int(steps), int(steps), look.range), goal=thing, avoiding=bool(avoid))
+    ctx.preview, ctx.goal_look, ctx.last_plan = True, look, None
+    try:
+        try:
+            evaluate(_steps(g), ctx)
+        except _Skip:
+            pass
+        plan = ctx.last_plan[:3] if ctx.last_plan else (look.board.bm, dict(STILL), True)
+        told, how = str(ctx.vars.get("story") or ""), str(ctx.vars.get("how") or "reach")
+    finally:
+        ctx.vars.clear()
+        ctx.vars.update(keep[0])
+        ctx.preview, ctx.goal_look, ctx.there, ctx.last_plan = keep[1:5]
+        del ctx.said[keep[5]:]
+    return (*plan, told, how)
+
+
+def carry_out(rs, action, board, name, text, steps, state_of, ctx=None):
     """Make the move for this goal on the board itself. The report (as Board.go), or None when
-    `text` isn't a goal."""
+    `text` isn't a goal. ctx: the action, for a goal built from steps."""
     hit = find(rs, board, text) if board.has(name) else None
     if not hit:
         return None
     g, thing, avoid = hit
     look = _Look(rs, action, board, name, state_of)
-    bm, r, met = look.plan(g, thing, max(0, int(steps)), look.val(g.get("within"), thing, 1), avoid)
+    if is_steps(g):
+        bm, r, met, told, how = _carry_new(look, g, thing, steps, avoid, ctx)
+        g = {"text": g.get("text"), "how": how, "story": told}
+    else:
+        bm, r, met = look.plan(g, thing, max(0, int(steps)), look.val(g.get("within"), thing, 1), avoid)
     board.bm["tokens"], board.bm["bodies"] = bm["tokens"], bm.get("bodies") or {}
-    r = dict(r, met=met, toward=thing if g.get("how", "reach") in ("aim", "reach") and thing in board.foes(name) else "")
+    r = dict(r, met=met, toward=thing if g.get("how", "reach") in ("aim", "reach") and thing in board.foes(name) else "",
+             story=story(g, thing, met))
     what = look.avoid["text"].replace("{move}", label(g, thing)) if avoid else label(g, thing)
     r["text"] = (f"{name} moves {r['moved']} {G.unit(look.g, r['moved'])}: {what}" + ("" if met else " (not there yet)") if r["moved"]
                  else f"{name} stays put: {what}" if met else f"{name} can't move: {what}")

@@ -67,6 +67,8 @@ class GMInterface(MechanicsMixin, ImagesMixin, SceneStateMixin, MemoryMixin, Gro
         rules_engine.SPACE_SOURCE = self.space_for       # place.* / world.* in formulas (places.py)
         rules_engine.BOARD_SOURCE = self.board_for       # the battle map in formulas and actions (units.py)
         rules_engine.STATE_SOURCE = self.state_for
+        rules_engine.PHASE_SOURCE = self.phase_values      # phase.* in formulas (phases.py)
+        rules_engine.LIST_SOURCE = self.list_source        # who a "list" can name
         rules_engine.CAN_DO = self.can_do
         rules_engine.CHARACTER_PICKS = self.character_picks
         rules_engine.CASUALTY_PICKS = self.casualty_picks
@@ -297,19 +299,24 @@ class GMInterface(MechanicsMixin, ImagesMixin, SceneStateMixin, MemoryMixin, Gro
                 scene_state=self.scene_state_text() + self.phase_status_text() + self.place_status_text(),
                 present=self.group_speakers(),       # "/g mobs": only the mobs here
             )
+        h = self.turn_head(speaker_name, submode, submode_instructions)
         return self.pm.build_single_character_messages(
-            system_prompt=self.SYSTEM_PROMPT,
-            character_instructions=self.CHARACTER_INSTRUCTIONS,
-            submode_instructions=(submode_instructions
-                                  if submode_instructions is not None
-                                  else self.submode_instruction_text) + self.phase_instructions(),
-            character_sheet=character_sheet,
-            speaker_name=speaker_name,
-            scene_text=scene_text,
-            user_input=user_input,
-            rules_text=self.rules_in_prompt(submode),
-            scene_state=self.scene_state_text() + self.phase_status_text(speaker_name) + self.place_status_text(speaker_name),
+            system_prompt=h["system"], character_instructions=h["character_instructions"],
+            submode_instructions=h["mode"], character_sheet=character_sheet, speaker_name=speaker_name,
+            scene_text=scene_text if self.turn_part("scene", speaker_name) else None, user_input=user_input,
+            rules_text=h["rules"], scene_state=h["scene_state"],
         )
+
+    def turn_head(self, speaker_name, submode=None, submode_instructions=None) -> dict:
+        """The pieces both turn calls (decide, speak) start with, as the ruleset's "prompt_parts" allow."""
+        on = lambda k: self.turn_part(k, speaker_name)      # noqa: E731
+        mode = (submode_instructions if submode_instructions is not None else self.submode_instruction_text) if on("mode") else ""
+        return {"system": self.SYSTEM_PROMPT if on("system") else "",
+                "character_instructions": self.CHARACTER_INSTRUCTIONS if on("character_instructions") else "",
+                "mode": (mode or "") + (self.phase_instructions() if on("phase") else ""),
+                "rules": self.rules_in_prompt(submode) if on("rules") else "",
+                "scene_state": (self.scene_state_text() + self.phase_status_text(speaker_name)
+                                + self.place_status_text(speaker_name)) if on("scene_state") else ""}
 
     # ------------------- SHARED PROMPT HEAD (prompt cache) -------------------
     def rules_in_prompt(self, submode=None) -> str:
@@ -326,13 +333,10 @@ class GMInterface(MechanicsMixin, ImagesMixin, SceneStateMixin, MemoryMixin, Gro
         Order matters for Ollama's prompt cache: what changes least comes first
         (instructions, rules), then the scene (only grows at the end), then the
         character, so switching speaker only re-reads the last part."""
-        system = self.pm.shared_system(
-            self.SYSTEM_PROMPT, self.CHARACTER_INSTRUCTIONS,
-            self.submode_instruction_text + self.phase_instructions(), self.rules_in_prompt(),
-        )
-        user_head = (self.pm.scene_block(scene_text)
-                     + self.pm.state_block(self.scene_state_text() + self.phase_status_text(speaker_name)
-                                           + self.place_status_text(speaker_name))
+        h = self.turn_head(speaker_name)
+        system = self.pm.shared_system(h["system"], h["character_instructions"], h["mode"], h["rules"])
+        user_head = (self.pm.scene_block(scene_text if self.turn_part("scene", speaker_name) else None)
+                     + self.pm.state_block(h["scene_state"])
                      + self.pm.character_block(speaker_name, character_sheet))
         return system, user_head
 

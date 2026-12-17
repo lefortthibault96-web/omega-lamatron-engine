@@ -5,9 +5,11 @@
   "name": "Turnip 28",
   "rules_file": "rules.md",
   "options": {
+    "speak_after": true,
     "fast_decisions": true,
     "world_map": false,
-    "battle_map": true
+    "battle_map": true,
+    "story_results": true
   },
   "weights": {
     "default": 10,
@@ -61,71 +63,432 @@
     },
     "capture": {
       "range": 1,
-      "trait": "follower"
+      "trait": "follower",
+      "when": "move",
+      "says": {
+        "take": "you'd take {objects}",
+        "contest": "you'd stop the enemy from holding {objects}, but not win it: {foes} is there too"
+      }
+    },
+    "goals": {
+      "escort": {
+        "text": "bring {goal} under your command",
+        "to": "friends",
+        "how": "reach",
+        "within": {
+          "type": "get",
+          "path": "actor.command"
+        },
+        "far": true,
+        "once": true,
+        "if": {
+          "type": "logic",
+          "op": "and",
+          "args": [
+            {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "snob"
+            },
+            {
+              "type": "has",
+              "target": "target",
+              "kind": "trait",
+              "name": "follower"
+            },
+            {
+              "type": "condition",
+              "op": ">",
+              "left": {
+                "type": "get",
+                "path": "target.models"
+              },
+              "right": 0
+            }
+          ]
+        },
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ],
+          "except": [
+            "vanguard"
+          ]
+        },
+        "max": 4
+      },
+      "shoot": {
+        "text": "get {goal} in range",
+        "to": "foes",
+        "how": "aim",
+        "within": {
+          "type": "formula",
+          "name": "reach",
+          "args": {
+            "who": "actor"
+          }
+        },
+        "whole": true,
+        "applies_to": {
+          "tags": [
+            [
+              "move",
+              "ranged"
+            ]
+          ]
+        }
+      },
+      "take": {
+        "text": "take {goal}",
+        "to": "objective",
+        "how": "reach",
+        "within": 1,
+        "held": false,
+        "contested": false,
+        "far": true,
+        "if": {
+          "type": "has",
+          "target": "actor",
+          "kind": "trait",
+          "name": "follower"
+        },
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ]
+        }
+      },
+      "contest": {
+        "text": "contest {goal}",
+        "to": "objective",
+        "how": "reach",
+        "within": 1,
+        "held": false,
+        "contested": true,
+        "max": 2,
+        "far": true,
+        "if": {
+          "type": "has",
+          "target": "actor",
+          "kind": "trait",
+          "name": "follower"
+        },
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ]
+        }
+      },
+      "cover": {
+        "text": "get behind {goal}",
+        "to": "#cover",
+        "how": "cover",
+        "max": 2,
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ]
+        }
+      },
+      "ruin": {
+        "text": "hold {goal}",
+        "to": "#defensible",
+        "how": "inside",
+        "max": 1,
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ],
+          "except": [
+            "vanguard"
+          ]
+        }
+      },
+      "rejoin": {
+        "text": "get back under {goal}'s command",
+        "to": "friends",
+        "how": "reach",
+        "within": {
+          "type": "get",
+          "path": "target.command"
+        },
+        "far": true,
+        "once": true,
+        "max": 1,
+        "if": {
+          "type": "logic",
+          "op": "and",
+          "args": [
+            {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "follower"
+            },
+            {
+              "type": "has",
+              "target": "target",
+              "kind": "trait",
+              "name": "snob"
+            },
+            {
+              "type": "condition",
+              "op": ">",
+              "left": {
+                "type": "get",
+                "path": "target.models"
+              },
+              "right": 0
+            }
+          ]
+        },
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ],
+          "except": [
+            "vanguard"
+          ]
+        }
+      },
+      "approach": {
+        "text": "close in on {goal}",
+        "to": "foes",
+        "how": "reach",
+        "within": 2,
+        "far": true,
+        "max": 2,
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ]
+        }
+      },
+      "retreat": {
+        "text": "pull back from {goal}",
+        "to": "foes",
+        "how": "away",
+        "max": 1,
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ],
+          "except": [
+            "vanguard"
+          ]
+        }
+      },
+      "stay": {
+        "text": "hold your ground",
+        "to": "self",
+        "how": "stay",
+        "max": 1,
+        "applies_to": {
+          "tags": [
+            [
+              "move"
+            ]
+          ]
+        }
+      }
+    },
+    "warnings": {
+      "closest_target": {
+        "name": "Snob in the line of fire",
+        "warned": {
+          "type": "logic",
+          "op": "and",
+          "args": [
+            {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "snob"
+            },
+            {
+              "type": "condition",
+              "op": ">",
+              "left": {
+                "type": "get",
+                "path": "actor.models"
+              },
+              "right": 0
+            }
+          ]
+        },
+        "applies_to": {
+          "tags": [
+            [
+              "ranged",
+              "attack"
+            ],
+            [
+              "melee",
+              "attack"
+            ]
+          ]
+        },
+        "any": {
+          "type": "has",
+          "target": "actor",
+          "kind": "trait",
+          "name": "sharpshooters"
+        },
+        "now": "Danger: you are the closest target of {foes}. They can shoot or charge you where you stand.",
+        "now_any": "Danger: {foes} can pick you as a target where you stand, even if you aren't the closest.",
+        "new": "WARNING: would make you the closest target of {foes}",
+        "new_any": "WARNING: {foes} could pick you as a target there",
+        "still": "you'd still be the closest target of {foes}",
+        "still_any": "{foes} could still pick you as a target",
+        "safe": "this move would put you in safety: nobody could shoot or charge you"
+      }
     }
   },
   "sheet": {
     "fields": {
       "models": {
-        "name": "Models",
         "type": "number",
         "default": 4,
+        "name": "Models",
         "expr": "4"
       },
       "panic": {
         "type": "number",
         "default": 0,
-        "name": "Panic"
+        "name": "Panic",
+        "prompt": [
+          {
+            "if": {
+              "type": "condition",
+              "op": ">=",
+              "left": {
+                "type": "get",
+                "path": "actor.panic"
+              },
+              "right": 5
+            },
+            "text": "You are panicking"
+          },
+          {
+            "if": {
+              "type": "condition",
+              "op": ">=",
+              "left": {
+                "type": "get",
+                "path": "actor.panic"
+              },
+              "right": 3
+            },
+            "text": "You are shaken"
+          },
+          {
+            "if": {
+              "type": "condition",
+              "op": ">=",
+              "left": {
+                "type": "get",
+                "path": "actor.panic"
+              },
+              "right": 1
+            },
+            "text": "You are uneasy"
+          },
+          {
+            "text": "You are steady"
+          }
+        ]
       },
       "move": {
         "type": "number",
         "default": 6,
-        "name": "Movement"
+        "name": "Movement",
+        "prompt": false
       },
       "attacks": {
         "type": "number",
         "default": 1,
-        "name": "Attacks"
+        "name": "Attacks",
+        "prompt": false
       },
       "inaccuracy": {
         "type": "number",
         "default": 6,
-        "name": "Inaccuracy"
+        "name": "Inaccuracy",
+        "prompt": false
       },
       "wounds": {
         "type": "number",
         "default": 1,
-        "name": "Wounds"
+        "name": "Wounds",
+        "prompt": false
       },
       "vulnerability": {
         "type": "number",
         "default": 6,
-        "name": "Vulnerability"
+        "name": "Vulnerability",
+        "prompt": false
       },
       "hurt": {
         "type": "number",
         "default": 0,
-        "name": "Hurt"
+        "name": "Hurt",
+        "in_log": false,
+        "prompt": false
       },
       "smoke": {
         "type": "number",
         "default": 0,
-        "name": "Powder smoke"
+        "name": "Powder smoke",
+        "prompt": [
+          {
+            "if": {
+              "type": "condition",
+              "op": ">",
+              "left": {
+                "type": "get",
+                "path": "actor.smoke"
+              },
+              "right": 0
+            },
+            "text": "You have fired this round: your powder is spent until the next one"
+          }
+        ]
       },
       "range": {
         "type": "number",
         "default": 18,
-        "name": "Range"
+        "name": "Range",
+        "prompt": false
       },
       "command": {
         "type": "number",
         "default": 0,
-        "name": "Command range"
+        "name": "Command range",
+        "prompt": false
       },
       "leash": {
         "type": "number",
         "default": 0,
-        "name": "Leash"
+        "name": "Leash",
+        "in_log": false,
+        "prompt": false
       },
       "weapon": {
         "type": "text",
@@ -135,20 +498,96 @@
       "commander": {
         "type": "text",
         "default": "",
-        "name": "Commander"
+        "name": "Commander",
+        "in_log": false,
+        "prompt": false
+      },
+      "follow": {
+        "type": "text",
+        "default": "",
+        "name": "Follow",
+        "in_log": false,
+        "prompt": false
       },
       "conditions": {
         "type": "list",
         "default": []
+      },
+      "status": {
+        "type": "derived",
+        "name": "Status",
+        "expr": "models and panic, in words",
+        "body": {
+          "type": "if",
+          "condition": {
+            "type": "condition",
+            "op": ">=",
+            "left": {
+              "type": "get",
+              "path": "self.panic"
+            },
+            "right": 5
+          },
+          "then": {
+            "type": "text",
+            "template": "{self.models} models, panicking"
+          },
+          "else": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": ">=",
+              "left": {
+                "type": "get",
+                "path": "self.panic"
+              },
+              "right": 3
+            },
+            "then": {
+              "type": "text",
+              "template": "{self.models} models, shaken"
+            },
+            "else": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": ">=",
+                "left": {
+                  "type": "get",
+                  "path": "self.panic"
+                },
+                "right": 1
+              },
+              "then": {
+                "type": "text",
+                "template": "{self.models} models, uneasy"
+              },
+              "else": {
+                "type": "text",
+                "template": "{self.models} models, steady"
+              }
+            }
+          }
+        },
+        "prompt": false
       }
     }
   },
   "conditions": {
     "commanded": {
-      "description": "Acting on a Snob's order: a blunder is only a poorer order."
+      "description": "Acting on a Snob's order: a blunder is only a poorer order.",
+      "in_log": false,
+      "prompt": {
+        "name": false,
+        "description": "You are acting on a Snob's order."
+      }
     },
     "acted": {
-      "description": "Has had its order this round."
+      "description": "Has had its order this round.",
+      "in_log": false,
+      "prompt": {
+        "name": false
+      }
     }
   },
   "traits": {
@@ -164,67 +603,105 @@
         "foe_gap": 1,
         "blocks_sight": true,
         "casualties": "owner"
+      },
+      "prompt": {
+        "name": false
       }
     },
     "officer": {
       "name": "Officer",
       "description": "A single model that slips between friendly units and never blocks sight.",
       "show_on_card": false,
-      "group": {
-        "count": "models",
-        "foe_gap": 1
+      "prompt": {
+        "name": "description"
       }
     },
     "follower": {
       "name": "Follower",
       "description": "Takes orders, blunders, captures objectives.",
-      "show_on_card": false
+      "show_on_card": false,
+      "prompt": {
+        "name": "description"
+      }
     },
     "snob": {
       "name": "Snob",
       "description": "Gives orders. Never blunders, never captures objectives.",
-      "show_on_card": false
+      "show_on_card": false,
+      "prompt": {
+        "name": "description"
+      }
     },
     "toff": {
       "name": "Toff",
-      "description": "Leads the regiment."
+      "description": "Leads the regiment.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "fearless": {
       "name": "Fearless",
-      "description": "When it should run, on a 3+ it stays."
+      "description": "When it should run, on a 3+ it stays.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "safety_in_numbers": {
       "name": "Safety in Numbers",
-      "description": "Fearless with 8 models or more."
+      "description": "Fearless with 8 models or more.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "sharpshooters": {
       "name": "Sharpshooters",
-      "description": "Shoots at or charges any enemy, not just the closest."
+      "description": "Shoots at or charges any enemy, not just the closest.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "skirmish": {
       "name": "Skirmish",
-      "description": "Shots at it are 2 harder."
+      "description": "Shots at it are 2 harder.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "vanguard": {
       "name": "Vanguard",
-      "description": "Moves once before the battle."
+      "description": "Moves once before the battle.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "dash": {
       "name": "Dash",
-      "description": "After an order, may move up to its Movement for free, in the same turn."
+      "description": "After an order, may move up to its Movement for free, in the same turn.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "bowel_loosening": {
       "name": "Bowel-Loosening Charge",
-      "description": "Its targets must pass their panic test twice."
+      "description": "Its targets must pass their panic test twice.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "stump_gun": {
       "name": "Stump Gun",
-      "description": "Round shot or grape shot; explodes when it panics."
+      "description": "Round shot or grape shot; explodes when it panics.",
+      "prompt": {
+        "name": "description"
+      }
     },
     "immovable": {
       "name": "Immovable",
       "description": "Never moves, charges or runs.",
-      "show_on_card": false
+      "show_on_card": false,
+      "prompt": {
+        "name": "description"
+      }
     }
   },
   "formulas": {
@@ -437,8 +914,52 @@
                     }
                   },
                   {
-                    "type": "log",
-                    "text": "{{who}.name}: {n} wound(s), {dead} down, {{who}.models} left"
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "log",
+                        "text": "{{who}.name}: {n} wound(s), {dead} down, {{who}.models} left"
+                      },
+                      {
+                        "type": "story",
+                        "text": {
+                          "type": "if",
+                          "condition": {
+                            "type": "condition",
+                            "op": ">",
+                            "left": {
+                              "type": "var",
+                              "name": "dead"
+                            },
+                            "right": 0
+                          },
+                          "then": {
+                            "type": "if",
+                            "condition": {
+                              "type": "condition",
+                              "op": "==",
+                              "left": {
+                                "type": "var",
+                                "name": "dead"
+                              },
+                              "right": 1
+                            },
+                            "then": {
+                              "type": "text",
+                              "template": "{{who}.name} loses 1 man, {{who}.models} left"
+                            },
+                            "else": {
+                              "type": "text",
+                              "template": "{{who}.name} loses {dead} men, {{who}.models} left"
+                            }
+                          },
+                          "else": {
+                            "type": "text",
+                            "template": "{{who}.name} is hit but loses nobody"
+                          }
+                        }
+                      }
+                    ]
                   }
                 ]
               },
@@ -453,8 +974,17 @@
                     "value": 0
                   },
                   {
-                    "type": "log",
-                    "text": "{{who}.name} is wiped out"
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "log",
+                        "text": "{{who}.name} is wiped out"
+                      },
+                      {
+                        "type": "story",
+                        "text": "{{who}.name} is wiped out"
+                      }
+                    ]
                   }
                 ]
               }
@@ -529,8 +1059,25 @@
                     }
                   },
                   {
-                    "type": "log",
-                    "text": "{{who}.name}: {fallen} lost to the terrain, {{who}.models} left"
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "log",
+                        "text": "{{who}.name}: {fallen} lost to the terrain, {{who}.models} left"
+                      },
+                      {
+                        "type": "story",
+                        "text": "The bad ground swallows {fallen} of {{who}.name}, {{who}.models} left"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "tell",
+                    "who": {
+                      "type": "var",
+                      "name": "who"
+                    },
+                    "text": "Bad ground on the way: it swallows {fallen} of you, {{who}.models} left."
                   }
                 ]
               }
@@ -944,8 +1491,17 @@
                         "value": 0
                       },
                       {
-                        "type": "log",
-                        "text": "{{who}.name} blows itself to pieces!"
+                        "type": "sequence",
+                        "steps": [
+                          {
+                            "type": "log",
+                            "text": "{{who}.name} blows itself to pieces!"
+                          },
+                          {
+                            "type": "story",
+                            "text": "{{who}.name} blows itself to pieces"
+                          }
+                        ]
                       }
                     ]
                   }
@@ -1169,6 +1725,10 @@
           "type": "sequence",
           "steps": [
             {
+              "type": "story",
+              "text": "{{who}.name} flees from {{foe}.name}"
+            },
+            {
               "type": "flee",
               "who": {
                 "type": "var",
@@ -1335,8 +1895,17 @@
                     "min": 0
                   },
                   {
-                    "type": "log",
-                    "text": "{{who}.name} runs into the edge: {lost} crushed or gone for good"
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "log",
+                        "text": "{{who}.name} runs into the edge: {lost} flee the battlefield."
+                      },
+                      {
+                        "type": "story",
+                        "text": "{{who}.name} runs off the edge of the field: {lost} men flee the battlefield"
+                      }
+                    ]
                   }
                 ]
               }
@@ -1567,8 +2136,25 @@
                       "type": "sequence",
                       "steps": [
                         {
-                          "type": "log",
-                          "text": "Blunder!"
+                          "type": "sequence",
+                          "steps": [
+                            {
+                              "type": "log",
+                              "text": "Blunder!"
+                            },
+                            {
+                              "type": "story",
+                              "text": "{{who}.name} blunders"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "tell",
+                          "who": {
+                            "type": "var",
+                            "name": "who"
+                          },
+                          "text": "You blunder the order: it goes badly, and you lose some of your nerve."
                         },
                         {
                           "type": "set_var",
@@ -1626,8 +2212,54 @@
                           "min": 0
                         },
                         {
-                          "type": "log",
-                          "text": "Scenario blunder: ravenous, {{who}.name} eats {eaten} of its own"
+                          "type": "sequence",
+                          "steps": [
+                            {
+                              "type": "log",
+                              "text": "Scenario blunder: ravenous, {{who}.name} eats {eaten} of its own"
+                            },
+                            {
+                              "type": "story",
+                              "text": "Ravenous, {{who}.name} eats {eaten} of its own"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "tell",
+                          "who": {
+                            "type": "var",
+                            "name": "who"
+                          },
+                          "text": {
+                            "type": "if",
+                            "condition": {
+                              "type": "condition",
+                              "op": ">",
+                              "left": {
+                                "type": "get",
+                                "path": "{who}.models"
+                              },
+                              "right": 0
+                            },
+                            "then": "No officer, no orders, empty bellies: before anything else, you turn on each other and eat {eaten} of your own. {{who}.models} left.",
+                            "else": "No officer, no orders, empty bellies: you turn on each other and eat your own until nobody is left. You do nothing else, ever."
+                          }
+                        },
+                        {
+                          "type": "if",
+                          "condition": {
+                            "type": "condition",
+                            "op": "<=",
+                            "left": {
+                              "type": "get",
+                              "path": "{who}.models"
+                            },
+                            "right": 0
+                          },
+                          "then": {
+                            "type": "stop",
+                            "label": "Nothing left of {{who}.name}: it ate itself"
+                          }
                         }
                       ]
                     }
@@ -1641,6 +2273,89 @@
             "name": "poor"
           }
         ]
+      }
+    },
+    "shots_told": {
+      "description": "What your shots did, in plain words",
+      "inputs": [
+        "n",
+        "fallen"
+      ],
+      "body": {
+        "type": "if",
+        "condition": {
+          "type": "condition",
+          "op": "==",
+          "left": {
+            "type": "var",
+            "name": "n"
+          },
+          "right": 0
+        },
+        "then": "You shoot at {target} and hurt nobody.",
+        "else": {
+          "type": "if",
+          "condition": {
+            "type": "condition",
+            "op": "<=",
+            "left": {
+              "type": "get",
+              "path": "target.models"
+            },
+            "right": 0
+          },
+          "then": "You shoot {target}: {fallen} fall, and nobody is left of them.",
+          "else": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": ">",
+              "left": {
+                "type": "var",
+                "name": "fallen"
+              },
+              "right": 0
+            },
+            "then": "You shoot {target}: {fallen} fall, {target.models} left.",
+            "else": "You shoot {target} and wound them, but nobody falls."
+          }
+        }
+      }
+    },
+    "tell_move": {
+      "description": "What your move came to, in plain words",
+      "inputs": [
+        "went",
+        "what",
+        "there"
+      ],
+      "body": {
+        "type": "if",
+        "condition": {
+          "type": "condition",
+          "op": ">",
+          "left": {
+            "type": "var",
+            "name": "went"
+          },
+          "right": 0
+        },
+        "then": {
+          "type": "tell",
+          "text": {
+            "type": "if",
+            "condition": {
+              "type": "var",
+              "name": "there"
+            },
+            "then": "You move {went} squares to {what}, and you get there.",
+            "else": "You move {went} squares to {what}. You aren't there yet."
+          }
+        },
+        "else": {
+          "type": "tell",
+          "text": "You don't move ({what})."
+        }
       }
     },
     "exchange": {
@@ -1657,68 +2372,62 @@
             "name": "returns",
             "value": {
               "type": "logic",
-              "op": "or",
+              "op": "and",
               "args": [
                 {
-                  "type": "logic",
-                  "op": "and",
-                  "args": [
-                    {
-                      "type": "formula",
-                      "name": "can_shoot",
-                      "args": {
-                        "who": "target"
-                      }
-                    },
-                    {
-                      "type": "condition",
-                      "op": "<=",
-                      "left": {
-                        "type": "board",
-                        "ask": "distance"
-                      },
-                      "right": {
-                        "type": "formula",
-                        "name": "reach",
-                        "args": {
-                          "who": "target"
-                        }
-                      }
-                    },
-                    {
-                      "type": "logic",
-                      "op": "not",
-                      "args": [
-                        {
-                          "type": "has",
-                          "target": "target",
-                          "kind": "trait",
-                          "name": "stump_gun"
-                        }
-                      ]
-                    }
-                  ]
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.models"
+                  },
+                  "right": 0
                 },
                 {
-                  "type": "logic",
-                  "op": "and",
-                  "args": [
-                    {
-                      "type": "has",
-                      "target": "target",
-                      "kind": "trait",
-                      "name": "stump_gun"
-                    },
-                    {
-                      "type": "formula",
-                      "name": "can_shoot",
-                      "args": {
-                        "who": "target"
-                      }
+                  "type": "formula",
+                  "name": "can_shoot",
+                  "args": {
+                    "who": "target"
+                  }
+                },
+                {
+                  "type": "condition",
+                  "op": "<=",
+                  "left": {
+                    "type": "board",
+                    "ask": "distance"
+                  },
+                  "right": {
+                    "type": "formula",
+                    "name": "reach",
+                    "args": {
+                      "who": "target"
                     }
-                  ]
+                  }
+                },
+                {
+                  "type": "board",
+                  "ask": "sees",
+                  "from": "target",
+                  "to": "actor"
                 }
               ]
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "them",
+            "value": {
+              "type": "get",
+              "path": "target.models"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "us",
+            "value": {
+              "type": "get",
+              "path": "actor.models"
             }
           },
           {
@@ -1814,6 +2523,24 @@
             }
           },
           {
+            "type": "story",
+            "text": {
+              "type": "if",
+              "condition": {
+                "type": "var",
+                "name": "returns"
+              },
+              "then": {
+                "type": "text",
+                "template": "{actor} and {target} exchange fire"
+              },
+              "else": {
+                "type": "text",
+                "template": "{actor} fires on {target}"
+              }
+            }
+          },
+          {
             "type": "formula",
             "name": "wound",
             "args": {
@@ -1836,6 +2563,93 @@
             }
           },
           {
+            "type": "tell",
+            "text": {
+              "type": "formula",
+              "name": "shots_told",
+              "args": {
+                "n": {
+                  "type": "var",
+                  "name": "dealt"
+                },
+                "fallen": {
+                  "type": "math",
+                  "op": "sub",
+                  "args": [
+                    {
+                      "type": "var",
+                      "name": "them"
+                    },
+                    {
+                      "type": "get",
+                      "path": "target.models"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "var",
+              "name": "returns"
+            },
+            "then": {
+              "type": "sequence",
+              "steps": [
+                {
+                  "type": "set_var",
+                  "name": "fell",
+                  "value": {
+                    "type": "math",
+                    "op": "sub",
+                    "args": [
+                      {
+                        "type": "var",
+                        "name": "us"
+                      },
+                      {
+                        "type": "get",
+                        "path": "actor.models"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "tell",
+                  "text": {
+                    "type": "if",
+                    "condition": {
+                      "type": "condition",
+                      "op": "==",
+                      "left": {
+                        "type": "var",
+                        "name": "taken"
+                      },
+                      "right": 0
+                    },
+                    "then": "They shoot back and hurt nobody.",
+                    "else": {
+                      "type": "if",
+                      "condition": {
+                        "type": "condition",
+                        "op": ">",
+                        "left": {
+                          "type": "var",
+                          "name": "fell"
+                        },
+                        "right": 0
+                      },
+                      "then": "They shoot back: {fell} of you fall, {actor.models} left.",
+                      "else": "They shoot back and wound you, but nobody falls."
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
             "type": "if",
             "condition": {
               "type": "condition",
@@ -1853,49 +2667,72 @@
               "type": "sequence",
               "steps": [
                 {
-                  "type": "outcome",
-                  "label": "{dealt} to {taken}: {target} loses"
+                  "type": "sequence",
+                  "steps": [
+                    {
+                      "type": "outcome",
+                      "label": "{dealt} to {taken}: {target} loses"
+                    },
+                    {
+                      "type": "story",
+                      "text": "{target} has the worst of it"
+                    }
+                  ]
                 },
                 {
                   "type": "if",
                   "condition": {
-                    "type": "logic",
-                    "op": "and",
-                    "args": [
-                      {
-                        "type": "condition",
-                        "op": ">",
-                        "left": {
-                          "type": "get",
-                          "path": "target.models"
-                        },
-                        "right": 0
-                      },
-                      {
-                        "type": "logic",
-                        "op": "not",
-                        "args": [
-                          {
-                            "type": "formula",
-                            "name": "holds",
-                            "args": {
-                              "who": "target",
-                              "sheltered": {
-                                "type": "var",
-                                "name": "sheltered"
-                              }
-                            }
-                          }
-                        ]
-                      }
-                    ]
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "get",
+                      "path": "target.models"
+                    },
+                    "right": 0
                   },
                   "then": {
-                    "type": "formula",
-                    "name": "run_away",
-                    "args": {
-                      "who": "target",
-                      "foe": "actor"
+                    "type": "if",
+                    "condition": {
+                      "type": "formula",
+                      "name": "holds",
+                      "args": {
+                        "who": "target",
+                        "sheltered": {
+                          "type": "var",
+                          "name": "sheltered"
+                        }
+                      }
+                    },
+                    "then": {
+                      "type": "tell",
+                      "text": "{target} had the worst of it, but they hold their ground."
+                    },
+                    "else": {
+                      "type": "sequence",
+                      "steps": [
+                        {
+                          "type": "formula",
+                          "name": "run_away",
+                          "args": {
+                            "who": "target",
+                            "foe": "actor"
+                          }
+                        },
+                        {
+                          "type": "tell",
+                          "text": {
+                            "type": "if",
+                            "condition": {
+                              "type": "has",
+                              "target": "target",
+                              "kind": "trait",
+                              "name": "immovable"
+                            },
+                            "then": "{target} stays at its gun.",
+                            "else": "{target} runs away from you."
+                          }
+                        }
+                      ]
                     }
                   }
                 }
@@ -1919,57 +2756,89 @@
                 "type": "sequence",
                 "steps": [
                   {
-                    "type": "outcome",
-                    "label": "{dealt} to {taken}: {actor} loses"
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "outcome",
+                        "label": "{dealt} to {taken}: {actor} loses"
+                      },
+                      {
+                        "type": "story",
+                        "text": "{actor} has the worst of it"
+                      }
+                    ]
                   },
                   {
                     "type": "if",
                     "condition": {
-                      "type": "logic",
-                      "op": "and",
-                      "args": [
-                        {
-                          "type": "condition",
-                          "op": ">",
-                          "left": {
-                            "type": "get",
-                            "path": "actor.models"
-                          },
-                          "right": 0
-                        },
-                        {
-                          "type": "logic",
-                          "op": "not",
-                          "args": [
-                            {
-                              "type": "formula",
-                              "name": "holds",
-                              "args": {
-                                "who": "actor",
-                                "sheltered": {
-                                  "type": "var",
-                                  "name": "safe"
-                                }
-                              }
-                            }
-                          ]
-                        }
-                      ]
+                      "type": "condition",
+                      "op": ">",
+                      "left": {
+                        "type": "get",
+                        "path": "actor.models"
+                      },
+                      "right": 0
                     },
                     "then": {
-                      "type": "formula",
-                      "name": "run_away",
-                      "args": {
-                        "who": "actor",
-                        "foe": "target"
+                      "type": "if",
+                      "condition": {
+                        "type": "formula",
+                        "name": "holds",
+                        "args": {
+                          "who": "actor",
+                          "sheltered": {
+                            "type": "var",
+                            "name": "safe"
+                          }
+                        }
+                      },
+                      "then": {
+                        "type": "tell",
+                        "text": "You had the worst of it, but you hold your ground."
+                      },
+                      "else": {
+                        "type": "sequence",
+                        "steps": [
+                          {
+                            "type": "formula",
+                            "name": "run_away",
+                            "args": {
+                              "who": "actor",
+                              "foe": "target"
+                            }
+                          },
+                          {
+                            "type": "tell",
+                            "text": {
+                              "type": "if",
+                              "condition": {
+                                "type": "has",
+                                "target": "actor",
+                                "kind": "trait",
+                                "name": "immovable"
+                              },
+                              "then": "You had the worst of it, but you stay at your gun.",
+                              "else": "You had the worst of it, and you run."
+                            }
+                          }
+                        ]
                       }
                     }
                   }
                 ]
               },
               "else": {
-                "type": "outcome",
-                "label": "{dealt} to {taken}: nobody gives way"
+                "type": "sequence",
+                "steps": [
+                  {
+                    "type": "outcome",
+                    "label": "{dealt} to {taken}: nobody gives way"
+                  },
+                  {
+                    "type": "story",
+                    "text": "Neither side gives way"
+                  }
+                ]
               }
             }
           }
@@ -2030,119 +2899,82 @@
               }
             },
             {
+              "type": "set_var",
+              "name": "pick",
+              "value": {
+                "type": "get",
+                "path": "actor.follow"
+              }
+            },
+            {
               "type": "if",
               "condition": {
-                "type": "condition",
-                "op": ">",
-                "left": {
-                  "type": "var",
-                  "name": "far"
-                },
-                "right": {
-                  "type": "get",
-                  "path": "actor.leash"
-                }
-              },
-              "then": {
-                "type": "sequence",
-                "steps": [
+                "type": "logic",
+                "op": "and",
+                "args": [
                   {
-                    "type": "set_var",
-                    "name": "pick",
-                    "value": {
-                      "type": "ask_character",
-                      "who": {
-                        "type": "get",
-                        "path": "actor.commander"
-                      },
-                      "text": "{actor} moved out of your command range ({far} squares away). Move along?",
-                      "choices": [
-                        "Just back into range",
-                        "Right up to them",
-                        "Stay here"
-                      ]
-                    }
+                    "type": "condition",
+                    "op": "==",
+                    "left": {
+                      "type": "var",
+                      "name": "pick"
+                    },
+                    "right": ""
                   },
                   {
-                    "type": "if",
-                    "condition": {
-                      "type": "condition",
-                      "op": "==",
-                      "left": {
-                        "type": "var",
-                        "name": "pick"
-                      },
-                      "right": "Just back into range"
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "var",
+                      "name": "far"
                     },
-                    "then": {
-                      "type": "walk",
-                      "who": {
-                        "type": "get",
-                        "path": "actor.commander"
-                      },
-                      "how": "toward {actor}",
-                      "distance": {
-                        "type": "math",
-                        "op": "sub",
-                        "args": [
-                          {
-                            "type": "var",
-                            "name": "far"
-                          },
-                          {
-                            "type": "get",
-                            "path": "actor.leash"
-                          }
-                        ]
-                      }
-                    }
+                    "right": 1
                   }
                 ]
               },
-              "else": {
-                "type": "if",
-                "condition": {
-                  "type": "condition",
-                  "op": ">",
-                  "left": {
-                    "type": "var",
-                    "name": "far"
+              "then": {
+                "type": "set_var",
+                "name": "pick",
+                "value": {
+                  "type": "ask_character",
+                  "who": {
+                    "type": "get",
+                    "path": "actor.commander"
                   },
-                  "right": 1
-                },
-                "then": {
-                  "type": "set_var",
-                  "name": "pick",
-                  "value": {
-                    "type": "ask_character",
-                    "who": {
-                      "type": "get",
-                      "path": "actor.commander"
-                    },
-                    "text": "{actor} moved ({far} squares away, still in command range). Move along?",
-                    "choices": [
-                      "Stay here",
-                      "Right up to them"
-                    ]
-                  }
-                },
-                "else": {
-                  "type": "set_var",
-                  "name": "pick",
-                  "value": "Stay here"
+                  "text": "{actor} moved ({far} squares away; your command range is {actor.leash}). Move along?",
+                  "choices": [
+                    "Go along, right up to them",
+                    "Only as far as needed to keep them in command range",
+                    "Stay where you are"
+                  ]
                 }
               }
             },
             {
               "type": "if",
               "condition": {
-                "type": "condition",
-                "op": "==",
-                "left": {
-                  "type": "var",
-                  "name": "pick"
-                },
-                "right": "Right up to them"
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "condition",
+                    "op": "==",
+                    "left": {
+                      "type": "var",
+                      "name": "pick"
+                    },
+                    "right": "Go along, right up to them"
+                  },
+                  {
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "var",
+                      "name": "far"
+                    },
+                    "right": 1
+                  }
+                ]
               },
               "then": {
                 "type": "walk",
@@ -2154,6 +2986,58 @@
                 "distance": {
                   "type": "var",
                   "name": "far"
+                }
+              },
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "logic",
+                  "op": "and",
+                  "args": [
+                    {
+                      "type": "condition",
+                      "op": "==",
+                      "left": {
+                        "type": "var",
+                        "name": "pick"
+                      },
+                      "right": "Only as far as needed to keep them in command range"
+                    },
+                    {
+                      "type": "condition",
+                      "op": ">",
+                      "left": {
+                        "type": "var",
+                        "name": "far"
+                      },
+                      "right": {
+                        "type": "get",
+                        "path": "actor.leash"
+                      }
+                    }
+                  ]
+                },
+                "then": {
+                  "type": "walk",
+                  "who": {
+                    "type": "get",
+                    "path": "actor.commander"
+                  },
+                  "how": "toward {actor}",
+                  "distance": {
+                    "type": "math",
+                    "op": "sub",
+                    "args": [
+                      {
+                        "type": "var",
+                        "name": "far"
+                      },
+                      {
+                        "type": "get",
+                        "path": "actor.leash"
+                      }
+                    ]
+                  }
                 }
               }
             }
@@ -2168,6 +3052,39 @@
         "type": "sequence",
         "steps": [
           {
+            "type": "set_var",
+            "name": "boss",
+            "value": {
+              "type": "if",
+              "condition": {
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "has",
+                    "target": "actor",
+                    "kind": "condition",
+                    "name": "commanded"
+                  },
+                  {
+                    "type": "condition",
+                    "op": "!=",
+                    "left": {
+                      "type": "get",
+                      "path": "actor.commander"
+                    },
+                    "right": ""
+                  }
+                ]
+              },
+              "then": {
+                "type": "get",
+                "path": "actor.commander"
+              },
+              "else": "actor"
+            }
+          },
+          {
             "type": "remove_condition",
             "target": "actor",
             "condition": "commanded"
@@ -2176,6 +3093,13 @@
             "type": "add_condition",
             "target": "actor",
             "condition": "acted"
+          },
+          {
+            "type": "modify",
+            "target": "actor",
+            "path": "follow",
+            "op": "set",
+            "value": ""
           },
           {
             "type": "if",
@@ -2208,10 +3132,26 @@
                   "name": "where",
                   "value": {
                     "type": "ask_character",
-                    "who": "actor",
-                    "text": "Dash: after an order you may move up to {actor.move} squares for free. Where to?",
+                    "who": {
+                      "type": "var",
+                      "name": "boss"
+                    },
+                    "for": "actor",
+                    "text": "Dash: after an order {actor} may move up to {actor.move} squares for free. Where to?",
                     "choices": {
-                      "moves": true,
+                      "goals": [
+                        "take",
+                        "contest",
+                        "ruin",
+                        "cover",
+                        "rejoin",
+                        "retreat",
+                        "approach"
+                      ],
+                      "distance": {
+                        "type": "get",
+                        "path": "actor.move"
+                      },
                       "also": [
                         "Stay here"
                       ]
@@ -2244,8 +3184,21 @@
                         }
                       },
                       {
-                        "type": "log",
-                        "text": "Dash: {moved} squares"
+                        "type": "sequence",
+                        "steps": [
+                          {
+                            "type": "log",
+                            "text": "Dash: {moved} squares"
+                          },
+                          {
+                            "type": "story",
+                            "text": "{actor} dashes {moved} more squares"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "tell",
+                        "text": "Then you dash {moved} more squares, for free ({where})."
                       },
                       {
                         "type": "if",
@@ -2304,12 +3257,478 @@
           }
         ]
       }
+    },
+    "silent": {
+      "description": "Why someone can't shoot, in a few words",
+      "inputs": [
+        "who"
+      ],
+      "body": {
+        "type": "if",
+        "condition": {
+          "type": "condition",
+          "op": "==",
+          "left": {
+            "type": "get",
+            "path": "{who}.weapon"
+          },
+          "right": "close combat"
+        },
+        "then": "they only have close combat weapons",
+        "else": {
+          "type": "if",
+          "condition": {
+            "type": "condition",
+            "op": ">",
+            "left": {
+              "type": "get",
+              "path": "{who}.smoke"
+            },
+            "right": 0
+          },
+          "then": "they have already fired this round",
+          "else": ""
+        }
+      }
+    },
+    "fires_back": {
+      "description": "What the actor is told about shooting at the target: do they shoot back?",
+      "inputs": [],
+      "body": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "why",
+            "value": {
+              "type": "formula",
+              "name": "silent",
+              "args": {
+                "who": "target"
+              }
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "var",
+                "name": "why"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": ">",
+                "left": {
+                  "type": "board",
+                  "ask": "distance"
+                },
+                "right": {
+                  "type": "formula",
+                  "name": "reach",
+                  "args": {
+                    "who": "target"
+                  }
+                }
+              },
+              "then": {
+                "type": "set_var",
+                "name": "why",
+                "value": "you're out of their range"
+              },
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "logic",
+                  "op": "not",
+                  "args": [
+                    {
+                      "type": "board",
+                      "ask": "sees",
+                      "from": "target",
+                      "to": "actor"
+                    }
+                  ]
+                },
+                "then": {
+                  "type": "set_var",
+                  "name": "why",
+                  "value": "they can't see you"
+                }
+              }
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "said",
+            "value": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "!=",
+                "left": {
+                  "type": "var",
+                  "name": "why"
+                },
+                "right": ""
+              },
+              "then": "they can't shoot back: {why}",
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": "==",
+                  "left": {
+                    "type": "get",
+                    "path": "target.weapon"
+                  },
+                  "right": "black powder"
+                },
+                "then": "they WILL shoot back (their only shot this round)",
+                "else": "they WILL shoot back"
+              }
+            }
+          },
+          {
+            "type": "var",
+            "name": "said"
+          }
+        ]
+      }
+    },
+    "fires_at_charge": {
+      "description": "What the actor is told about charging the target: do they shoot first?",
+      "inputs": [],
+      "body": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "why",
+            "value": {
+              "type": "formula",
+              "name": "silent",
+              "args": {
+                "who": "target"
+              }
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "said",
+            "value": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "!=",
+                "left": {
+                  "type": "var",
+                  "name": "why"
+                },
+                "right": ""
+              },
+              "then": "they can't shoot at you as you come: {why}",
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "target.panic"
+                  },
+                  "right": 0
+                },
+                "then": "unless they panic and run, they WILL shoot at you as you come",
+                "else": "they WILL shoot at you as you come"
+              }
+            }
+          },
+          {
+            "type": "var",
+            "name": "said"
+          }
+        ]
+      }
+    },
+    "one_shot": {
+      "description": "Said with an action that uses up a black powder weapon",
+      "inputs": [],
+      "body": {
+        "type": "if",
+        "condition": {
+          "type": "condition",
+          "op": "==",
+          "left": {
+            "type": "get",
+            "path": "actor.weapon"
+          },
+          "right": "black powder"
+        },
+        "then": "it's your only shot this round: after it you can't shoot back or shoot at a charger",
+        "else": ""
+      }
+    },
+    "sure_charge": {
+      "description": "Can the actor charge the target right now, and be sure to get there (the worst roll is enough)?",
+      "inputs": [],
+      "body": {
+        "type": "logic",
+        "op": "and",
+        "args": [
+          {
+            "type": "condition",
+            "op": "!=",
+            "left": {
+              "type": "can",
+              "action": "charge",
+              "on": "target"
+            },
+            "right": ""
+          },
+          {
+            "type": "condition",
+            "op": "<=",
+            "left": {
+              "type": "math",
+              "op": "sub",
+              "args": [
+                {
+                  "type": "board",
+                  "ask": "distance",
+                  "default": 99
+                },
+                1
+              ]
+            },
+            "right": {
+              "type": "math",
+              "op": "add",
+              "args": [
+                {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "charge_info": {
+      "description": "What is said about someone to charge: how they are, whether the charge gets there, and what it means for the objectives",
+      "inputs": [],
+      "body": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "say",
+            "value": "{target.status}"
+          },
+          {
+            "type": "set_var",
+            "name": "far",
+            "value": {
+              "type": "math",
+              "op": "add",
+              "args": [
+                {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                12
+              ]
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "need",
+            "value": {
+              "type": "math",
+              "op": "sub",
+              "args": [
+                {
+                  "type": "board",
+                  "ask": "distance",
+                  "default": 0
+                },
+                1,
+                {
+                  "type": "get",
+                  "path": "actor.move"
+                }
+              ]
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "contest",
+            "value": {
+              "type": "board",
+              "ask": "objectives",
+              "charge": "target",
+              "distance": {
+                "type": "var",
+                "name": "far"
+              },
+              "contested": true
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "win",
+            "value": {
+              "type": "board",
+              "ask": "objectives",
+              "charge": "target",
+              "distance": {
+                "type": "var",
+                "name": "far"
+              },
+              "gone": "target"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "shots",
+            "value": {
+              "type": "formula",
+              "name": "fires_at_charge",
+              "args": {}
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "reach",
+            "value": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "<=",
+                "left": {
+                  "type": "var",
+                  "name": "need"
+                },
+                "right": 2
+              },
+              "then": "you're almost sure to reach them",
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": "<=",
+                  "left": {
+                    "type": "var",
+                    "name": "need"
+                  },
+                  "right": 5
+                },
+                "then": "you'll very likely reach them",
+                "else": {
+                  "type": "if",
+                  "condition": {
+                    "type": "condition",
+                    "op": "<=",
+                    "left": {
+                      "type": "var",
+                      "name": "need"
+                    },
+                    "right": 7
+                  },
+                  "then": "you'll probably reach them",
+                  "else": {
+                    "type": "if",
+                    "condition": {
+                      "type": "condition",
+                      "op": "<=",
+                      "left": {
+                        "type": "var",
+                        "name": "need"
+                      },
+                      "right": 9
+                    },
+                    "then": "a bit less than an even chance to reach them",
+                    "else": "you'll probably fall short"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": ">",
+              "left": {
+                "type": "var",
+                "name": "need"
+              },
+              "right": 2
+            },
+            "then": {
+              "type": "set_var",
+              "name": "reach",
+              "value": "{reach} (falling short leaves you in the open)"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "say",
+            "value": "{say}; {reach}; {shots}"
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "!=",
+              "left": {
+                "type": "var",
+                "name": "win"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "set_var",
+              "name": "say",
+              "value": "{say}; this can WIN {win} for your side: you control it if they stand and you beat them, so the enemy has one less AND you have one more (contesting it only takes it from them). If they run first, you chase them away from it"
+            },
+            "else": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "!=",
+                "left": {
+                  "type": "var",
+                  "name": "contest"
+                },
+                "right": ""
+              },
+              "then": {
+                "type": "set_var",
+                "name": "say",
+                "value": "{say}; you'd contest {contest}"
+              }
+            }
+          },
+          {
+            "type": "var",
+            "name": "say"
+          }
+        ]
+      }
     }
   },
   "actions": {
     "give_order": {
       "name": "Give an order",
-      "description": "Snobs only. A friendly unit within your command range acts right now under your orders: it blunders less badly than alone. When it moves, you choose whether to move along.",
+      "description": "Snobs only. A friendly unit within your command range does what you say, right now: it blunders less badly than alone. A Snob with a unit to order has to give an order.",
       "target": "required",
       "aim": "friends",
       "range": {
@@ -2321,6 +3740,45 @@
         "command"
       ],
       "weight": 60,
+      "must": true,
+      "who": {
+        "type": "has",
+        "target": "actor",
+        "kind": "trait",
+        "name": "snob"
+      },
+      "prompts": {
+        "target": "which_unit",
+        "order": "which_order"
+      },
+      "params": {
+        "order": {
+          "source": "llm",
+          "label": "order",
+          "description": "What they do now",
+          "choices": {
+            "orders_for": "target"
+          }
+        },
+        "route": {
+          "source": "llm",
+          "label": "bad ground",
+          "description": "When the move you order crosses dangerous terrain",
+          "choices": {
+            "avoid": "order"
+          }
+        },
+        "follow": {
+          "source": "llm",
+          "label": "and you",
+          "description": "When they move, do you go along?",
+          "choices": [
+            "Go along, right up to them",
+            "Only as far as needed to keep them in command range",
+            "Stay where you are"
+          ]
+        }
+      },
       "requires": {
         "type": "logic",
         "op": "and",
@@ -2370,7 +3828,7 @@
         ]
       },
       "requires_text": "a Snob, and a unit in command range that hasn't acted this round",
-      "target_info": "{target.models} models, panic {target.panic}",
+      "target_info": "{target.status}",
       "target_weight": {
         "type": "if",
         "condition": {
@@ -2385,6 +3843,10 @@
       "resolve": {
         "type": "sequence",
         "steps": [
+          {
+            "type": "story",
+            "text": "{actor} orders {target}: {order}"
+          },
           {
             "type": "modify",
             "target": "target",
@@ -2403,6 +3865,16 @@
             }
           },
           {
+            "type": "modify",
+            "target": "target",
+            "path": "follow",
+            "op": "set",
+            "value": {
+              "type": "param",
+              "name": "follow"
+            }
+          },
+          {
             "type": "add_condition",
             "target": "target",
             "condition": "commanded"
@@ -2413,19 +3885,88 @@
             "condition": "acted"
           },
           {
-            "type": "activate",
-            "target": "target"
+            "type": "set_var",
+            "name": "order",
+            "value": {
+              "type": "param",
+              "name": "order"
+            }
           },
           {
-            "type": "outcome",
-            "label": "{target} has its orders"
+            "type": "set_var",
+            "name": "follow",
+            "value": {
+              "type": "param",
+              "name": "follow"
+            }
+          },
+          {
+            "type": "tell",
+            "text": "You give {target} their order: {order}. They are about to do it."
+          },
+          {
+            "type": "tell",
+            "text": "If they move, you: {follow}."
+          },
+          {
+            "type": "activate",
+            "target": "target",
+            "order": {
+              "type": "param",
+              "name": "order"
+            }
           }
         ]
       }
     },
     "volley": {
       "name": "Volley Fire",
-      "description": "Stand still and shoot the closest enemy in sight, aiming better (-1 to Inaccuracy). They shoot back if they can. Whoever deals fewer wounds runs.",
+      "info": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "shot",
+            "value": {
+              "type": "formula",
+              "name": "one_shot",
+              "args": {}
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "sharpshooters"
+            },
+            "then": {
+              "type": "set_var",
+              "name": "shot",
+              "value": {
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": "==",
+                  "left": {
+                    "type": "var",
+                    "name": "shot"
+                  },
+                  "right": ""
+                },
+                "then": "you can shoot any of these, not just the closest",
+                "else": "you can shoot any of these, not just the closest; {shot}"
+              }
+            }
+          },
+          {
+            "type": "var",
+            "name": "shot"
+          }
+        ]
+      },
+      "description": "Stand still and shoot the closest enemy in sight (Sharpshooters: any enemy in range), aiming better (-1 to Inaccuracy). They shoot back if they can. Whoever deals fewer wounds runs.",
       "target": "required",
       "aim": "foes",
       "nearest": {
@@ -2449,10 +3990,25 @@
       },
       "tags": [
         "ranged",
-        "aggressive"
+        "aggressive",
+        "attack"
       ],
       "weight": 25,
-      "target_info": "{target.models} models, panic {target.panic}",
+      "target_info": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "back",
+            "value": {
+              "type": "formula",
+              "name": "fires_back",
+              "args": {}
+            }
+          },
+          "{target.status}; {back}"
+        ]
+      },
       "requires": {
         "type": "logic",
         "op": "and",
@@ -2536,10 +4092,30 @@
       "range": 60,
       "tags": [
         "ranged",
-        "aggressive"
+        "aggressive",
+        "attack"
       ],
       "weight": 25,
-      "target_info": "{target.models} models, panic {target.panic}",
+      "info": {
+        "type": "formula",
+        "name": "one_shot",
+        "args": {}
+      },
+      "target_info": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "back",
+            "value": {
+              "type": "formula",
+              "name": "fires_back",
+              "args": {}
+            }
+          },
+          "{target.status}; {back}"
+        ]
+      },
       "requires": {
         "type": "logic",
         "op": "and",
@@ -2619,10 +4195,30 @@
       "range": 12,
       "tags": [
         "ranged",
-        "aggressive"
+        "aggressive",
+        "attack"
       ],
       "weight": 60,
-      "target_info": "{target.models} models, panic {target.panic}",
+      "info": {
+        "type": "formula",
+        "name": "one_shot",
+        "args": {}
+      },
+      "target_info": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "back",
+            "value": {
+              "type": "formula",
+              "name": "fires_back",
+              "args": {}
+            }
+          },
+          "{target.status}; {back}"
+        ]
+      },
       "requires": {
         "type": "logic",
         "op": "and",
@@ -2695,20 +4291,76 @@
     },
     "move_and_shoot": {
       "name": "Move and Shoot",
-      "description": "Move up to your Movement, then shoot the closest enemy in sight if one is in range.",
+      "description": "Move up to your Movement, then shoot the closest enemy in sight if one is in range (Sharpshooters: the one they went for).",
       "target": "none",
       "tags": [
         "ranged",
         "move"
       ],
       "weight": 15,
+      "info": {
+        "type": "if",
+        "condition": {
+          "type": "condition",
+          "op": "==",
+          "left": {
+            "type": "get",
+            "path": "actor.weapon"
+          },
+          "right": "black powder"
+        },
+        "then": "your only shot this round",
+        "else": ""
+      },
+      "order_note": {
+        "type": "if",
+        "condition": {
+          "type": "has",
+          "target": "actor",
+          "kind": "trait",
+          "name": "sharpshooters"
+        },
+        "then": "{actor} can shoot any enemy in range and in sight after the move, not just the closest. Promise nothing for certain.",
+        "else": "{actor} will shoot the closest enemy in sight after the move, whoever that is. Promise no other target."
+      },
       "params": {
         "to": {
           "source": "llm",
-          "description": "Where you go: toward or away from something, or a direction",
-          "label": "where to",
+          "description": "What you are trying to do with this move; the game finds the way",
+          "label": "what for",
           "choices": {
-            "moves": true
+            "goals": true,
+            "distance": {
+              "type": "get",
+              "path": "actor.move"
+            },
+            "range": {
+              "type": "formula",
+              "name": "reach",
+              "args": {
+                "who": "actor"
+              }
+            },
+            "any_target": {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "sharpshooters"
+            },
+            "foe_info": {
+              "type": "formula",
+              "name": "fires_back",
+              "args": {}
+            },
+            "needs_target": true
+          }
+        },
+        "route": {
+          "source": "llm",
+          "label": "bad ground",
+          "description": "When the move you pick crosses dangerous terrain",
+          "choices": {
+            "avoid": "to"
           }
         }
       },
@@ -2779,14 +4431,54 @@
             }
           },
           {
-            "type": "walk",
-            "how": {
+            "type": "set_var",
+            "name": "aim",
+            "value": {
               "type": "param",
               "name": "to"
+            }
+          },
+          {
+            "type": "walk",
+            "how": {
+              "type": "var",
+              "name": "aim"
             },
             "distance": {
               "type": "var",
               "name": "far"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "went",
+            "value": {
+              "type": "var",
+              "name": "moved"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "wanted",
+            "value": {
+              "type": "var",
+              "name": "toward"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "there",
+            "value": {
+              "type": "var",
+              "name": "met"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "lost",
+            "value": {
+              "type": "var",
+              "name": "crossed"
             }
           },
           {
@@ -2796,6 +4488,256 @@
               "went": {
                 "type": "var",
                 "name": "moved"
+              }
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "crossed",
+            "value": {
+              "type": "var",
+              "name": "lost"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "free",
+            "value": {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "sharpshooters"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "pick",
+            "value": {
+              "type": "var",
+              "name": "wanted"
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "logic",
+              "op": "and",
+              "args": [
+                {
+                  "type": "var",
+                  "name": "free"
+                },
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.models"
+                  },
+                  "right": 0
+                }
+              ]
+            },
+            "then": {
+              "type": "sequence",
+              "steps": [
+                {
+                  "type": "set_var",
+                  "name": "boss",
+                  "value": {
+                    "type": "if",
+                    "condition": {
+                      "type": "logic",
+                      "op": "and",
+                      "args": [
+                        {
+                          "type": "has",
+                          "target": "actor",
+                          "kind": "condition",
+                          "name": "commanded"
+                        },
+                        {
+                          "type": "condition",
+                          "op": "!=",
+                          "left": {
+                            "type": "get",
+                            "path": "actor.commander"
+                          },
+                          "right": ""
+                        }
+                      ]
+                    },
+                    "then": {
+                      "type": "get",
+                      "path": "actor.commander"
+                    },
+                    "else": "actor"
+                  }
+                },
+                {
+                  "type": "set_var",
+                  "name": "pick",
+                  "value": {
+                    "type": "ask_character",
+                    "who": {
+                      "type": "var",
+                      "name": "boss"
+                    },
+                    "for": "actor",
+                    "text": "{actor} has moved and can shoot any enemy in range, not just the closest. Whom?",
+                    "choices": {
+                      "targets": {
+                        "type": "formula",
+                        "name": "reach",
+                        "args": {
+                          "who": "actor"
+                        }
+                      },
+                      "prefer": {
+                        "type": "var",
+                        "name": "wanted"
+                      },
+                      "info": {
+                        "type": "formula",
+                        "name": "fires_back",
+                        "args": {}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "closest",
+            "value": {
+              "type": "retarget",
+              "prefer": {
+                "type": "var",
+                "name": "pick"
+              },
+              "any": {
+                "type": "var",
+                "name": "free"
+              },
+              "range": {
+                "type": "formula",
+                "name": "reach",
+                "args": {
+                  "who": "actor"
+                }
+              }
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "shot",
+            "value": {
+              "type": "if",
+              "condition": {
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "condition",
+                    "op": "!=",
+                    "left": {
+                      "type": "var",
+                      "name": "closest"
+                    },
+                    "right": ""
+                  },
+                  {
+                    "type": "condition",
+                    "op": "<=",
+                    "left": {
+                      "type": "board"
+                    },
+                    "right": {
+                      "type": "formula",
+                      "name": "reach",
+                      "args": {
+                        "who": "actor"
+                      }
+                    }
+                  }
+                ]
+              },
+              "then": {
+                "type": "var",
+                "name": "closest"
+              },
+              "else": ""
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "logic",
+              "op": "and",
+              "args": [
+                {
+                  "type": "condition",
+                  "op": "!=",
+                  "left": {
+                    "type": "var",
+                    "name": "wanted"
+                  },
+                  "right": ""
+                },
+                {
+                  "type": "condition",
+                  "op": "!=",
+                  "left": {
+                    "type": "var",
+                    "name": "shot"
+                  },
+                  "right": ""
+                },
+                {
+                  "type": "condition",
+                  "op": "!=",
+                  "left": {
+                    "type": "var",
+                    "name": "shot"
+                  },
+                  "right": {
+                    "type": "var",
+                    "name": "wanted"
+                  }
+                },
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "var",
+                    "name": "went"
+                  },
+                  "right": 0
+                }
+              ]
+            },
+            "then": {
+              "type": "tell",
+              "text": "You advance towards {wanted}, which you cannot shoot."
+            },
+            "else": {
+              "type": "formula",
+              "name": "tell_move",
+              "args": {
+                "went": {
+                  "type": "var",
+                  "name": "went"
+                },
+                "what": {
+                  "type": "var",
+                  "name": "aim"
+                },
+                "there": {
+                  "type": "var",
+                  "name": "there"
+                }
               }
             }
           },
@@ -2867,7 +4809,8 @@
                   "type": "condition",
                   "op": "!=",
                   "left": {
-                    "type": "retarget"
+                    "type": "var",
+                    "name": "closest"
                   },
                   "right": ""
                 }
@@ -2890,21 +4833,101 @@
                 }
               },
               "then": {
-                "type": "formula",
-                "name": "exchange",
-                "args": {
-                  "better": 0,
-                  "ammo": "auto"
-                }
+                "type": "sequence",
+                "steps": [
+                  {
+                    "type": "if",
+                    "condition": {
+                      "type": "condition",
+                      "op": "!=",
+                      "left": {
+                        "type": "var",
+                        "name": "wanted"
+                      },
+                      "right": {
+                        "type": "var",
+                        "name": "closest"
+                      }
+                    },
+                    "then": {
+                      "type": "tell",
+                      "text": {
+                        "type": "if",
+                        "condition": {
+                          "type": "var",
+                          "name": "free"
+                        },
+                        "then": "You pick {target} as your target.",
+                        "else": "You shoot at {target}, which is the closest target."
+                      }
+                    }
+                  },
+                  {
+                    "type": "formula",
+                    "name": "exchange",
+                    "args": {
+                      "better": 0,
+                      "ammo": "auto"
+                    }
+                  }
+                ]
               },
               "else": {
-                "type": "outcome",
-                "label": "Moved; {target} is out of range"
+                "type": "sequence",
+                "steps": [
+                  {
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "outcome",
+                        "label": "Moved; {target} is out of range"
+                      },
+                      {
+                        "type": "story",
+                        "text": "{actor} advances, but {target} is out of range"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "tell",
+                    "text": "Nobody is in range: you don't shoot."
+                  }
+                ]
               }
             },
             "else": {
-              "type": "outcome",
-              "label": "Moved; nobody to shoot"
+              "type": "sequence",
+              "steps": [
+                {
+                  "type": "sequence",
+                  "steps": [
+                    {
+                      "type": "outcome",
+                      "label": "Moved; nobody to shoot"
+                    },
+                    {
+                      "type": "story",
+                      "text": "{actor} advances; nobody to shoot at"
+                    }
+                  ]
+                },
+                {
+                  "type": "if",
+                  "condition": {
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "get",
+                      "path": "actor.models"
+                    },
+                    "right": 0
+                  },
+                  "then": {
+                    "type": "tell",
+                    "text": "There is nobody in sight to shoot."
+                  }
+                }
+              ]
             }
           },
           {
@@ -2926,10 +4949,64 @@
       "params": {
         "to": {
           "source": "llm",
-          "description": "Where you go: toward or away from something, or a direction",
-          "label": "where to",
+          "description": "What you are trying to do with this move; the game finds the way",
+          "label": "what for",
           "choices": {
-            "moves": true
+            "goals": true,
+            "distance": {
+              "type": "math",
+              "op": "add",
+              "args": [
+                {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                7
+              ]
+            },
+            "sure": {
+              "type": "math",
+              "op": "add",
+              "args": [
+                {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                2
+              ]
+            },
+            "most": {
+              "type": "math",
+              "op": "add",
+              "args": [
+                {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                12
+              ]
+            },
+            "only_if": {
+              "approach": {
+                "type": "logic",
+                "op": "not",
+                "args": [
+                  {
+                    "type": "formula",
+                    "name": "sure_charge",
+                    "args": {}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "route": {
+          "source": "llm",
+          "label": "bad ground",
+          "description": "When the move you pick crosses dangerous terrain",
+          "choices": {
+            "avoid": "to"
           }
         }
       },
@@ -3001,14 +5078,56 @@
             }
           },
           {
-            "type": "walk",
-            "how": {
+            "type": "set_var",
+            "name": "aim",
+            "value": {
               "type": "param",
               "name": "to"
+            }
+          },
+          {
+            "type": "walk",
+            "how": {
+              "type": "var",
+              "name": "aim"
             },
             "distance": {
               "type": "var",
               "name": "far"
+            }
+          },
+          {
+            "type": "formula",
+            "name": "tell_move",
+            "args": {
+              "went": {
+                "type": "var",
+                "name": "moved"
+              },
+              "what": {
+                "type": "var",
+                "name": "aim"
+              },
+              "there": {
+                "type": "var",
+                "name": "met"
+              }
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "went",
+            "value": {
+              "type": "var",
+              "name": "moved"
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "lost",
+            "value": {
+              "type": "var",
+              "name": "crossed"
             }
           },
           {
@@ -3019,6 +5138,14 @@
                 "type": "var",
                 "name": "moved"
               }
+            }
+          },
+          {
+            "type": "set_var",
+            "name": "crossed",
+            "value": {
+              "type": "var",
+              "name": "lost"
             }
           },
           {
@@ -3071,8 +5198,17 @@
             }
           },
           {
-            "type": "outcome",
-            "label": "Moves {moved}"
+            "type": "sequence",
+            "steps": [
+              {
+                "type": "outcome",
+                "label": "Moves {went}"
+              },
+              {
+                "type": "story",
+                "text": "{actor} marches {went} squares"
+              }
+            ]
           },
           {
             "type": "formula",
@@ -3112,7 +5248,8 @@
       },
       "tags": [
         "melee",
-        "aggressive"
+        "aggressive",
+        "attack"
       ],
       "weight": {
         "type": "if",
@@ -3128,7 +5265,11 @@
         "then": 45,
         "else": 8
       },
-      "target_info": "{target.models} models, panic {target.panic}",
+      "target_info": {
+        "type": "formula",
+        "name": "charge_info",
+        "args": {}
+      },
       "requires": {
         "type": "logic",
         "op": "and",
@@ -3169,6 +5310,10 @@
       "resolve": {
         "type": "sequence",
         "steps": [
+          {
+            "type": "story",
+            "text": "{actor} charges {target}"
+          },
           {
             "type": "set_var",
             "name": "poor",
@@ -3258,8 +5403,21 @@
                     "value": true
                   },
                   {
-                    "type": "log",
-                    "text": "{target} breaks before the charge"
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "log",
+                        "text": "{target} breaks before the charge"
+                      },
+                      {
+                        "type": "story",
+                        "text": "{target} breaks and runs before the charge"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "tell",
+                    "text": "{target} sees you coming, panics and runs before you arrive."
                   },
                   {
                     "type": "formula",
@@ -3302,8 +5460,25 @@
               "type": "sequence",
               "steps": [
                 {
-                  "type": "log",
-                  "text": "{target} stands and shoots"
+                  "type": "sequence",
+                  "steps": [
+                    {
+                      "type": "log",
+                      "text": "{target} stands and shoots"
+                    },
+                    {
+                      "type": "story",
+                      "text": "{target} stands and fires at the chargers"
+                    }
+                  ]
+                },
+                {
+                  "type": "set_var",
+                  "name": "us",
+                  "value": {
+                    "type": "get",
+                    "path": "actor.models"
+                  }
                 },
                 {
                   "type": "formula",
@@ -3322,6 +5497,41 @@
                       }
                     }
                   }
+                },
+                {
+                  "type": "set_var",
+                  "name": "fell",
+                  "value": {
+                    "type": "math",
+                    "op": "sub",
+                    "args": [
+                      {
+                        "type": "var",
+                        "name": "us"
+                      },
+                      {
+                        "type": "get",
+                        "path": "actor.models"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "tell",
+                  "text": {
+                    "type": "if",
+                    "condition": {
+                      "type": "condition",
+                      "op": ">",
+                      "left": {
+                        "type": "var",
+                        "name": "fell"
+                      },
+                      "right": 0
+                    },
+                    "then": "{target} stands and shoots as you come: {fell} of you fall, {actor.models} left.",
+                    "else": "{target} stands and shoots as you come, and nobody falls."
+                  }
                 }
               ]
             }
@@ -3338,8 +5548,17 @@
               "right": 0
             },
             "then": {
-              "type": "outcome",
-              "label": "Cut down before it arrives"
+              "type": "sequence",
+              "steps": [
+                {
+                  "type": "outcome",
+                  "label": "Cut down before it arrives"
+                },
+                {
+                  "type": "story",
+                  "text": "{actor} is cut down before it arrives"
+                }
+              ]
             },
             "else": {
               "type": "if",
@@ -3353,8 +5572,26 @@
                 "right": 0
               },
               "then": {
-                "type": "outcome",
-                "label": "Nobody left to charge"
+                "type": "sequence",
+                "steps": [
+                  {
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "outcome",
+                        "label": "Nobody left to charge"
+                      },
+                      {
+                        "type": "story",
+                        "text": "When {actor} gets there, nobody is left to fight"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "tell",
+                    "text": "When you get there, nobody is left to fight."
+                  }
+                ]
               },
               "else": {
                 "type": "sequence",
@@ -3519,6 +5756,34 @@
                     }
                   },
                   {
+                    "type": "set_var",
+                    "name": "reached",
+                    "value": {
+                      "type": "var",
+                      "name": "contact"
+                    }
+                  },
+                  {
+                    "type": "set_var",
+                    "name": "lost",
+                    "value": {
+                      "type": "var",
+                      "name": "crossed"
+                    }
+                  },
+                  {
+                    "type": "tell",
+                    "text": {
+                      "type": "if",
+                      "condition": {
+                        "type": "var",
+                        "name": "reached"
+                      },
+                      "then": "You run {moved} squares and crash into {target}.",
+                      "else": "You run {moved} squares at {target}, but fall short: you stand out of breath in the open."
+                    }
+                  },
+                  {
                     "type": "formula",
                     "name": "snob_follows",
                     "args": {
@@ -3530,10 +5795,26 @@
                   },
                   {
                     "type": "set_var",
-                    "name": "reached",
+                    "name": "crossed",
                     "value": {
                       "type": "var",
-                      "name": "contact"
+                      "name": "lost"
+                    }
+                  },
+                  {
+                    "type": "set_var",
+                    "name": "us",
+                    "value": {
+                      "type": "get",
+                      "path": "actor.models"
+                    }
+                  },
+                  {
+                    "type": "set_var",
+                    "name": "them",
+                    "value": {
+                      "type": "get",
+                      "path": "target.models"
                     }
                   },
                   {
@@ -3597,8 +5878,17 @@
                       "right": 0
                     },
                     "then": {
-                      "type": "outcome",
-                      "label": "Swallowed by the mud"
+                      "type": "sequence",
+                      "steps": [
+                        {
+                          "type": "outcome",
+                          "label": "Swallowed by the mud"
+                        },
+                        {
+                          "type": "story",
+                          "text": "{actor} is swallowed by the mud on the way"
+                        }
+                      ]
                     },
                     "else": {
                       "type": "if",
@@ -3613,8 +5903,17 @@
                         ]
                       },
                       "then": {
-                        "type": "outcome",
-                        "label": "Falls short"
+                        "type": "sequence",
+                        "steps": [
+                          {
+                            "type": "outcome",
+                            "label": "Falls short"
+                          },
+                          {
+                            "type": "story",
+                            "text": "{actor}'s charge falls short of {target}"
+                          }
+                        ]
                       },
                       "else": {
                         "type": "if",
@@ -3633,8 +5932,21 @@
                               "value": 0
                             },
                             {
-                              "type": "outcome",
-                              "label": "{target} is run down and destroyed"
+                              "type": "sequence",
+                              "steps": [
+                                {
+                                  "type": "outcome",
+                                  "label": "{target} is run down and destroyed"
+                                },
+                                {
+                                  "type": "story",
+                                  "text": "{actor} catches {target} as they run and cuts down every last one"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "tell",
+                              "text": "You catch them as they run and cut down every last one."
                             }
                           ]
                         },
@@ -3743,6 +6055,46 @@
                               ]
                             },
                             {
+                              "type": "set_var",
+                              "name": "killed",
+                              "value": {
+                                "type": "math",
+                                "op": "sub",
+                                "args": [
+                                  {
+                                    "type": "var",
+                                    "name": "them"
+                                  },
+                                  {
+                                    "type": "get",
+                                    "path": "target.models"
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "type": "set_var",
+                              "name": "fell",
+                              "value": {
+                                "type": "math",
+                                "op": "sub",
+                                "args": [
+                                  {
+                                    "type": "var",
+                                    "name": "us"
+                                  },
+                                  {
+                                    "type": "get",
+                                    "path": "actor.models"
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "type": "tell",
+                              "text": "Melee: you kill {killed} of them ({target.models} left) and lose {fell} of yours ({actor.models} left)."
+                            },
+                            {
                               "type": "if",
                               "condition": {
                                 "type": "condition",
@@ -3754,8 +6106,17 @@
                                 "right": 0
                               },
                               "then": {
-                                "type": "outcome",
-                                "label": "{target} is destroyed"
+                                "type": "sequence",
+                                "steps": [
+                                  {
+                                    "type": "outcome",
+                                    "label": "{target} is destroyed"
+                                  },
+                                  {
+                                    "type": "story",
+                                    "text": "{actor} destroys {target} in the melee"
+                                  }
+                                ]
                               },
                               "else": {
                                 "type": "if",
@@ -3769,8 +6130,17 @@
                                   "right": 0
                                 },
                                 "then": {
-                                  "type": "outcome",
-                                  "label": "{actor} is destroyed"
+                                  "type": "sequence",
+                                  "steps": [
+                                    {
+                                      "type": "outcome",
+                                      "label": "{actor} is destroyed"
+                                    },
+                                    {
+                                      "type": "story",
+                                      "text": "{actor} is destroyed in the melee"
+                                    }
+                                  ]
                                 },
                                 "else": {
                                   "type": "if",
@@ -3790,8 +6160,17 @@
                                     "type": "sequence",
                                     "steps": [
                                       {
-                                        "type": "outcome",
-                                        "label": "Melee won, {dealt} to {taken}"
+                                        "type": "sequence",
+                                        "steps": [
+                                          {
+                                            "type": "outcome",
+                                            "label": "Melee won, {dealt} to {taken}"
+                                          },
+                                          {
+                                            "type": "story",
+                                            "text": "{actor} wins the melee against {target}"
+                                          }
+                                        ]
                                       },
                                       {
                                         "type": "if",
@@ -3817,6 +6196,10 @@
                                             "foe": "actor"
                                           }
                                         }
+                                      },
+                                      {
+                                        "type": "tell",
+                                        "text": "You win the fight and they fall back."
                                       }
                                     ]
                                   },
@@ -3838,8 +6221,17 @@
                                       "type": "sequence",
                                       "steps": [
                                         {
-                                          "type": "outcome",
-                                          "label": "Melee lost, {dealt} to {taken}"
+                                          "type": "sequence",
+                                          "steps": [
+                                            {
+                                              "type": "outcome",
+                                              "label": "Melee lost, {dealt} to {taken}"
+                                            },
+                                            {
+                                              "type": "story",
+                                              "text": "{actor} loses the melee against {target}"
+                                            }
+                                          ]
                                         },
                                         {
                                           "type": "if",
@@ -3865,12 +6257,25 @@
                                               "foe": "target"
                                             }
                                           }
+                                        },
+                                        {
+                                          "type": "tell",
+                                          "text": "You lose the fight and fall back."
                                         }
                                       ]
                                     },
                                     "else": {
-                                      "type": "outcome",
-                                      "label": "A stalemate in the mud"
+                                      "type": "sequence",
+                                      "steps": [
+                                        {
+                                          "type": "outcome",
+                                          "label": "A stalemate in the mud"
+                                        },
+                                        {
+                                          "type": "story",
+                                          "text": "{actor} and {target} fight to a standstill in the mud"
+                                        }
+                                      ]
                                     }
                                   }
                                 }
@@ -3989,8 +6394,21 @@
             "condition": "acted"
           },
           {
-            "type": "outcome",
-            "label": "Holds"
+            "type": "sequence",
+            "steps": [
+              {
+                "type": "outcome",
+                "label": "Holds"
+              },
+              {
+                "type": "story",
+                "text": "{actor} holds its ground"
+              }
+            ]
+          },
+          {
+            "type": "tell",
+            "text": "You stay where you are and do nothing."
           }
         ]
       }
@@ -4003,10 +6421,12 @@
       "range": 18,
       "tags": [
         "melee",
-        "aggressive"
+        "aggressive",
+        "attack"
       ],
       "weight": 8,
-      "target_info": "{target.models} models, panic {target.panic}",
+      "anyway": true,
+      "target_info": "{target.status}",
       "requires": {
         "type": "logic",
         "op": "and",
@@ -4124,6 +6544,36 @@
             ]
           },
           {
+            "type": "tell",
+            "text": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": ">",
+                "left": {
+                  "type": "get",
+                  "path": "actor.models"
+                },
+                "right": 0
+              },
+              "then": "You fight {target} to the death, and you win: {target} is dead.",
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "target.models"
+                  },
+                  "right": 0
+                },
+                "then": "You fight {target} to the death, and you lose: you are dead.",
+                "else": "You and {target} kill each other."
+              }
+            }
+          },
+          {
             "type": "if",
             "condition": {
               "type": "condition",
@@ -4138,8 +6588,17 @@
               "type": "sequence",
               "steps": [
                 {
-                  "type": "outcome",
-                  "label": "{target} falls"
+                  "type": "sequence",
+                  "steps": [
+                    {
+                      "type": "outcome",
+                      "label": "{target} falls"
+                    },
+                    {
+                      "type": "story",
+                      "text": "{actor} cuts down {target} in a duel"
+                    }
+                  ]
                 },
                 {
                   "type": "activate",
@@ -4159,12 +6618,30 @@
                 "right": 0
               },
               "then": {
-                "type": "outcome",
-                "label": "{actor} falls"
+                "type": "sequence",
+                "steps": [
+                  {
+                    "type": "outcome",
+                    "label": "{actor} falls"
+                  },
+                  {
+                    "type": "story",
+                    "text": "{target} cuts down {actor} in a duel"
+                  }
+                ]
               },
               "else": {
-                "type": "outcome",
-                "label": "Both Toffs fall"
+                "type": "sequence",
+                "steps": [
+                  {
+                    "type": "outcome",
+                    "label": "Both Toffs fall"
+                  },
+                  {
+                    "type": "story",
+                    "text": "{actor} and {target} fall together in their duel"
+                  }
+                ]
               }
             }
           }
@@ -4183,7 +6660,7 @@
         "opening"
       ],
       "weight": 50,
-      "target_info": "{target.models} models, panic {target.panic}",
+      "target_info": "{target.status}",
       "requires": {
         "type": "logic",
         "op": "and",
@@ -4220,6 +6697,14 @@
         "steps": [
           {
             "type": "set_var",
+            "name": "them",
+            "value": {
+              "type": "get",
+              "path": "target.models"
+            }
+          },
+          {
+            "type": "set_var",
             "name": "dealt",
             "value": {
               "type": "formula",
@@ -4252,8 +6737,44 @@
             }
           },
           {
-            "type": "outcome",
-            "label": "{dealt} wounds"
+            "type": "tell",
+            "text": {
+              "type": "formula",
+              "name": "shots_told",
+              "args": {
+                "n": {
+                  "type": "var",
+                  "name": "dealt"
+                },
+                "fallen": {
+                  "type": "math",
+                  "op": "sub",
+                  "args": [
+                    {
+                      "type": "var",
+                      "name": "them"
+                    },
+                    {
+                      "type": "get",
+                      "path": "target.models"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "sequence",
+            "steps": [
+              {
+                "type": "outcome",
+                "label": "{dealt} wounds"
+              },
+              {
+                "type": "story",
+                "text": "{actor} bombards {target}: {dealt} wounds"
+              }
+            ]
           }
         ]
       }
@@ -4278,8 +6799,17 @@
       },
       "requires_text": "to be in the battle",
       "resolve": {
-        "type": "outcome",
-        "label": "Stands by"
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "outcome",
+            "label": "Stands by"
+          },
+          {
+            "type": "story",
+            "text": "{actor} stands by"
+          }
+        ]
       }
     },
     "vanguard": {
@@ -4294,10 +6824,22 @@
       "params": {
         "to": {
           "source": "llm",
-          "description": "Where you go",
-          "label": "where to",
+          "description": "What you are trying to do with this move; the game finds the way",
+          "label": "what for",
           "choices": {
-            "moves": true
+            "goals": true,
+            "distance": {
+              "type": "get",
+              "path": "actor.move"
+            }
+          }
+        },
+        "route": {
+          "source": "llm",
+          "label": "bad ground",
+          "description": "When the move you pick crosses dangerous terrain",
+          "choices": {
+            "avoid": "to"
           }
         }
       },
@@ -4357,14 +6899,62 @@
             }
           },
           {
-            "type": "outcome",
-            "label": "Moves {moved}"
+            "type": "sequence",
+            "steps": [
+              {
+                "type": "outcome",
+                "label": "Moves {moved}"
+              },
+              {
+                "type": "story",
+                "text": "{actor} moves up {moved} squares"
+              }
+            ]
           }
         ]
       }
     }
   },
   "phases": {
+    "parley": {
+      "name": "The parley",
+      "mode": "roleplay",
+      "description": "Before anyone moves, the two Toffs meet. State the petty reason you fight today, and insult the other Toff.",
+      "order": "alternate",
+      "groups": [
+        "red",
+        "blue"
+      ],
+      "first": "roll",
+      "rounds": 3,
+      "checkpoint": "end",
+      "next": "opening",
+      "stages": [
+        {
+          "name": "Toffs",
+          "if": {
+            "type": "has",
+            "target": "actor",
+            "kind": "trait",
+            "name": "toff"
+          }
+        }
+      ],
+      "actions": {
+        "allow": []
+      },
+      "prompt": "parley",
+      "hooks": {
+        "phase_end": [
+          {
+            "type": "do",
+            "lines": [
+              "The Toffs turn their horses. There will be blood in the mud today."
+            ]
+          }
+        ]
+      }
+    },
     "opening": {
       "name": "Before the battle",
       "mode": "combat",
@@ -4376,6 +6966,7 @@
       ],
       "first": "roll",
       "rounds": 1,
+      "checkpoint": "end",
       "next": "battle",
       "chooser": {
         "who": {
@@ -4384,10 +6975,20 @@
             "type": "has",
             "target": "actor",
             "kind": "trait",
-            "name": "snob"
+            "name": "toff"
           },
-          "then": 1,
-          "else": 0
+          "then": 2,
+          "else": {
+            "type": "if",
+            "condition": {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "snob"
+            },
+            "then": 1,
+            "else": 0
+          }
         },
         "prompt": "opening_orders",
         "actions": true
@@ -4412,6 +7013,7 @@
           }
         }
       ],
+      "must_act": true,
       "actions": {
         "allow": [
           "#opening"
@@ -4421,7 +7023,7 @@
     "battle": {
       "name": "The battle",
       "mode": "combat",
-      "description": "Four rounds. The sides take turns. First the Snobs: each orders one unit within its command range, which acts at once, or acts alone. Then the units nobody ordered, one each. Most objectives at the end wins.",
+      "description": "Four rounds. The sides take turns. First the Snobs: each must order a unit within its command range, which acts at once; a Snob with no unit to order acts alone. Then the units nobody ordered, one each. Most objectives at the end wins.",
       "order": "alternate",
       "groups": [
         "red",
@@ -4429,6 +7031,8 @@
       ],
       "first": "same",
       "rounds": 4,
+      "checkpoint": "round",
+      "next": "aftermath",
       "chooser": {
         "who": {
           "type": "if",
@@ -4436,10 +7040,20 @@
             "type": "has",
             "target": "actor",
             "kind": "trait",
-            "name": "snob"
+            "name": "toff"
           },
-          "then": 1,
-          "else": 0
+          "then": 2,
+          "else": {
+            "type": "if",
+            "condition": {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "snob"
+            },
+            "then": 1,
+            "else": 0
+          }
         },
         "prompt": "who_next"
       },
@@ -4451,8 +7065,7 @@
             "target": "actor",
             "kind": "trait",
             "name": "snob"
-          },
-          "through": "give_order"
+          }
         },
         {
           "name": "Remaining followers",
@@ -4468,6 +7081,44 @@
               }
             ]
           }
+        }
+      ],
+      "hints": [
+        {
+          "if": {
+            "type": "condition",
+            "op": ">",
+            "left": {
+              "type": "get",
+              "path": "actor.smoke"
+            },
+            "right": 0
+          },
+          "text": "You have already fired this round (shooting back counts): you can't shoot, shoot back or shoot at a charger until the next one."
+        },
+        {
+          "if": {
+            "type": "logic",
+            "op": "and",
+            "args": [
+              {
+                "type": "has",
+                "target": "actor",
+                "kind": "trait",
+                "name": "snob"
+              },
+              {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "can",
+                  "action": "give_order"
+                },
+                "right": ""
+              }
+            ]
+          },
+          "text": "There is no unit you can order right now, so you act yourself. A Snob alone does little. It's usually worth moving to a unit you can reach: next round you can order it, and a unit with orders doesn't eat itself."
         }
       ],
       "victory": {
@@ -4487,6 +7138,8 @@
           "right": 0
         }
       },
+      "must_act": true,
+      "comment": true,
       "actions": {
         "deny": [
           "#opening",
@@ -4542,15 +7195,36 @@
           }
         ]
       }
+    },
+    "aftermath": {
+      "name": "After the battle",
+      "mode": "roleplay",
+      "description": "The battle is over: the winner is written in the scene. Nobody moves, shoots or fights any more. Those left talk about how it went: boast, mourn, blame someone.",
+      "order": "free",
+      "actions": {
+        "allow": [
+          "#aftermath"
+        ]
+      }
     }
   },
   "prompts": {
+    "comment": {
+      "name": "Comment",
+      "parts": {
+        "mode": false,
+        "stats": false,
+        "surroundings": false
+      },
+      "text": "### What just happened\n{last_action}\n\nYou are {who}, of the {side}. Comment on it out loud, in your own voice. Cheer, gloat, curse or find someone to blame, as suits you. Only words and gestures: you give no order and take no action now, and you add nothing that didn't happen."
+    },
     "opening_orders": {
       "name": "Orders before the battle",
       "parts": {
         "stats": false,
         "surroundings": false
       },
+      "waiting": false,
       "text": "### Your decision\nYou command the {side}. The battle hasn't started yet. Before it does, a Stump Gun may fire once for free and Chaff may move once for free: nobody shoots back, and it doesn't use up their go in the battle. Decide what happens now.\n\n### What you can order\n{options}",
       "each": {
         "values": {
@@ -4665,43 +7339,179 @@
           "{about}",
           "would fire at: {targets}",
           "{risk}",
-          "{actor.models} model(s), panic {actor.panic} of 6",
+          "{actor.status}",
           "moves up to {moving} squares, they choose where",
           "could reach: {objectives}",
           "could take cover: {cover}",
           "would then have in range: {aim}"
         ]
       },
-      "result": "{who} orders {choice}. {why}"
+      "why": false,
+      "result": "{who} orders {choice}."
     },
-    "who_next": {
-      "name": "Who goes next",
+    "after_roll": {
+      "name": "After the dice",
+      "parts": {
+        "character_instructions": false,
+        "mode": false,
+        "stats": false,
+        "surroundings": false
+      },
+      "text": "### What you just did\n{action}\n{results}\n\nYou are {who}, of the {side}. This has just happened. Tell it out loud, in character: what you do and what comes of it, in two to four sentences. Stay with what is written above: nobody else is hurt and nothing else happens. If some of you died, or ate each other, show it. If nobody is left, these are your last words. No dice, no numbers from the rules."
+    },
+    "which_unit": {
+      "name": "Who gets the order",
+      "why": false,
       "parts": {
         "stats": false,
         "surroundings": false
       },
-      "text": "### Your decision\nYou command the {side}. It is your side's go in round {round}. Decide which one of them goes next. You only choose who: they decide what to do themselves.\n\nWhile Snobs are left, a unit can only go if a Snob who hasn't acted orders it, and that uses up the Snob's go. A Snob can also go alone.\n\n### Who hasn't acted yet\n{options}",
+      "text": "### Your decision\nYou are {who}, an officer of the {side}. You have to give an order now: choose which unit gets it. Next you'll choose what they do.\n\n{options}",
       "each": {
         "values": {
           "hurt": {
             "type": "get",
             "path": "actor.hurt"
           },
+          "fired": {
+            "type": "if",
+            "condition": {
+              "type": "logic",
+              "op": "and",
+              "args": [
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.smoke"
+                  },
+                  "right": 0
+                },
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.models"
+                  },
+                  "right": 0
+                }
+              ]
+            },
+            "then": "already fired this round: can't shoot, shoot back or shoot at a charger until the next one",
+            "else": ""
+          },
           "fire": {
-            "type": "can",
-            "action": "volley"
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "volley"
+            },
+            "else": ""
           },
           "round": {
-            "type": "can",
-            "action": "round_shot"
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "round_shot"
+            },
+            "else": ""
           },
           "grape": {
-            "type": "can",
-            "action": "grape_shot"
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "grape_shot"
+            },
+            "else": ""
           },
           "charge": {
-            "type": "can",
-            "action": "charge"
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "charge"
+            },
+            "else": ""
+          },
+          "prize": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "!=",
+                "left": {
+                  "type": "can",
+                  "action": "charge"
+                },
+                "right": ""
+              },
+              "then": {
+                "type": "board",
+                "ask": "objectives",
+                "charge": "closest",
+                "distance": {
+                  "type": "math",
+                  "op": "add",
+                  "args": [
+                    {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    12
+                  ]
+                },
+                "gone": "closest"
+              },
+              "else": ""
+            },
+            "else": ""
           },
           "move_fire": {
             "type": "if",
@@ -4710,146 +7520,704 @@
               "op": "==",
               "left": {
                 "type": "can",
-                "action": "move_and_shoot"
+                "action": "give_order"
               },
-              "right": "yes"
+              "right": ""
             },
             "then": {
-              "type": "board",
-              "ask": "new_targets",
-              "distance": {
-                "type": "get",
-                "path": "actor.move"
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "can",
+                  "action": "move_and_shoot"
+                },
+                "right": "yes"
               },
-              "within": {
-                "type": "formula",
-                "name": "reach",
-                "args": {
-                  "who": "actor"
+              "then": {
+                "type": "board",
+                "ask": "new_targets",
+                "distance": {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                "within": {
+                  "type": "formula",
+                  "name": "reach",
+                  "args": {
+                    "who": "actor"
+                  }
                 }
-              }
+              },
+              "else": ""
             },
             "else": ""
           },
-          "objectives": {
+          "take": {
             "type": "if",
             "condition": {
-              "type": "logic",
-              "op": "and",
-              "args": [
-                {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "has",
+                    "target": "actor",
+                    "kind": "trait",
+                    "name": "follower"
+                  },
+                  {
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    "right": 0
+                  }
+                ]
+              },
+              "then": {
+                "type": "board",
+                "ask": "reachable",
+                "kind": "objective",
+                "distance": {
+                  "type": "math",
+                  "op": "add",
+                  "args": [
+                    {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    7
+                  ]
+                },
+                "within": 1,
+                "held": false,
+                "contested": false
+              },
+              "else": ""
+            },
+            "else": ""
+          },
+          "contest": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "has",
+                    "target": "actor",
+                    "kind": "trait",
+                    "name": "follower"
+                  },
+                  {
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    "right": 0
+                  }
+                ]
+              },
+              "then": {
+                "type": "board",
+                "ask": "reachable",
+                "kind": "objective",
+                "distance": {
+                  "type": "math",
+                  "op": "add",
+                  "args": [
+                    {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    7
+                  ]
+                },
+                "within": 1,
+                "held": false,
+                "contested": true
+              },
+              "else": ""
+            },
+            "else": ""
+          },
+          "close": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": ">",
+                "left": {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                "right": 0
+              },
+              "then": {
+                "type": "if",
+                "condition": {
                   "type": "has",
                   "target": "actor",
                   "kind": "trait",
                   "name": "follower"
                 },
-                {
-                  "type": "condition",
-                  "op": ">",
-                  "left": {
-                    "type": "get",
-                    "path": "actor.move"
+                "then": {
+                  "type": "board",
+                  "ask": "reachable",
+                  "kind": "foes, objective",
+                  "distance": 99,
+                  "beyond": {
+                    "type": "math",
+                    "op": "add",
+                    "args": [
+                      {
+                        "type": "get",
+                        "path": "actor.move"
+                      },
+                      7
+                    ]
                   },
-                  "right": 0
+                  "most": 2,
+                  "held": false
+                },
+                "else": {
+                  "type": "board",
+                  "ask": "reachable",
+                  "kind": "foes",
+                  "distance": 99,
+                  "beyond": {
+                    "type": "math",
+                    "op": "add",
+                    "args": [
+                      {
+                        "type": "get",
+                        "path": "actor.move"
+                      },
+                      7
+                    ]
+                  },
+                  "most": 2
                 }
-              ]
-            },
-            "then": {
-              "type": "board",
-              "ask": "reachable",
-              "kind": "objective",
-              "distance": {
-                "type": "math",
-                "op": "add",
-                "args": [
-                  {
-                    "type": "get",
-                    "path": "actor.move"
-                  },
-                  12
-                ]
               },
-              "within": 1
-            },
-            "else": ""
-          },
-          "cover": {
-            "type": "if",
-            "condition": {
-              "type": "condition",
-              "op": ">",
-              "left": {
-                "type": "get",
-                "path": "actor.move"
-              },
-              "right": 0
-            },
-            "then": {
-              "type": "board",
-              "ask": "reachable",
-              "trait": "cover",
-              "distance": {
-                "type": "math",
-                "op": "add",
-                "args": [
-                  {
-                    "type": "get",
-                    "path": "actor.move"
-                  },
-                  12
-                ]
-              },
-              "within": 1
-            },
-            "else": ""
-          },
-          "ruin": {
-            "type": "if",
-            "condition": {
-              "type": "condition",
-              "op": ">",
-              "left": {
-                "type": "get",
-                "path": "actor.move"
-              },
-              "right": 0
-            },
-            "then": {
-              "type": "board",
-              "ask": "reachable",
-              "trait": "defensible",
-              "distance": {
-                "type": "math",
-                "op": "add",
-                "args": [
-                  {
-                    "type": "get",
-                    "path": "actor.move"
-                  },
-                  12
-                ]
-              },
-              "within": 0
+              "else": ""
             },
             "else": ""
           }
         },
         "lines": [
           "{description}",
-          "{note}",
-          "{actor.models} model(s) left, {actor.wounds} wound(s) each, panic {actor.panic} of 6",
+          "{actor.status}",
           "{hurt} wound(s) on the next model to fall",
-          "could fire at: {fire}",
+          "{fired}",
+          "{note}",
+          "could shoot: {fire}",
           "could fire round shot at: {round}",
           "could fire grape shot at: {grape}",
+          "could move and shoot: {move_fire}",
           "could charge: {charge}",
-          "could move and fire at: {move_fire}",
-          "could reach (moves {actor.move}, marches {actor.move} + 2D6): {objectives}",
-          "could take cover: {cover}",
-          "could hold the ruin: {ruin}"
+          "could control by winning that charge: {prize}",
+          "could take: {take}",
+          "could contest (foes stand there): {contest}",
+          "could close in on: {close}"
+        ]
+      }
+    },
+    "which_order": {
+      "name": "Which order",
+      "why": false,
+      "parts": {
+        "stats": false,
+        "surroundings": false
+      },
+      "text": "### Your decision\nYou are {who}, an officer of the {side}. You order {about}: choose exactly what they do now. They will do it at once. Think of what wins the battle: the side holding the most objectives wins.\n- Taking one the enemy holds but doesn't stand on: the enemy has one less AND your side has one more, without a fight.\n- Charging the enemies who stand on one and beating them: also one less for them AND one more for you, if you win the fight. It hurts them too.\n- Taking one nobody holds: your side has one more.\n- Contesting one the enemy stands on: the enemy has one less, but your side gains nothing.\n\n### What {about} can do\n{options}\n\nWhen they move, you can go along: next to them you can order them again next round, but you share their danger."
+    },
+    "who_next": {
+      "name": "Who goes next",
+      "why": false,
+      "parts": {
+        "stats": false,
+        "surroundings": false
+      },
+      "waiting": false,
+      "text": "### Your decision\nYou command the {side}. It is your side's go in round {round}. Decide who goes next. You only choose who; they decide the rest themselves.\n\nAs long as a Snob hasn't acted, only Snobs can be picked. A Snob gives an order to one unit in command range, which acts at once. Units nobody orders act after all the Snobs, and may eat each other.\n\n### Who can go\n{options}",
+      "each": {
+        "values": {
+          "hurt": {
+            "type": "get",
+            "path": "actor.hurt"
+          },
+          "fired": {
+            "type": "if",
+            "condition": {
+              "type": "logic",
+              "op": "and",
+              "args": [
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.smoke"
+                  },
+                  "right": 0
+                },
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.models"
+                  },
+                  "right": 0
+                }
+              ]
+            },
+            "then": "already fired this round: can't shoot, shoot back or shoot at a charger until the next one",
+            "else": ""
+          },
+          "fire": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "volley"
+            },
+            "else": ""
+          },
+          "round": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "round_shot"
+            },
+            "else": ""
+          },
+          "grape": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "grape_shot"
+            },
+            "else": ""
+          },
+          "charge": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "can",
+              "action": "charge"
+            },
+            "else": ""
+          },
+          "prize": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "!=",
+                "left": {
+                  "type": "can",
+                  "action": "charge"
+                },
+                "right": ""
+              },
+              "then": {
+                "type": "board",
+                "ask": "objectives",
+                "charge": "closest",
+                "distance": {
+                  "type": "math",
+                  "op": "add",
+                  "args": [
+                    {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    12
+                  ]
+                },
+                "gone": "closest"
+              },
+              "else": ""
+            },
+            "else": ""
+          },
+          "move_fire": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "can",
+                  "action": "move_and_shoot"
+                },
+                "right": "yes"
+              },
+              "then": {
+                "type": "board",
+                "ask": "new_targets",
+                "distance": {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                "within": {
+                  "type": "formula",
+                  "name": "reach",
+                  "args": {
+                    "who": "actor"
+                  }
+                }
+              },
+              "else": ""
+            },
+            "else": ""
+          },
+          "take": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "has",
+                    "target": "actor",
+                    "kind": "trait",
+                    "name": "follower"
+                  },
+                  {
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    "right": 0
+                  }
+                ]
+              },
+              "then": {
+                "type": "board",
+                "ask": "reachable",
+                "kind": "objective",
+                "distance": {
+                  "type": "math",
+                  "op": "add",
+                  "args": [
+                    {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    7
+                  ]
+                },
+                "within": 1,
+                "held": false,
+                "contested": false
+              },
+              "else": ""
+            },
+            "else": ""
+          },
+          "contest": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "has",
+                    "target": "actor",
+                    "kind": "trait",
+                    "name": "follower"
+                  },
+                  {
+                    "type": "condition",
+                    "op": ">",
+                    "left": {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    "right": 0
+                  }
+                ]
+              },
+              "then": {
+                "type": "board",
+                "ask": "reachable",
+                "kind": "objective",
+                "distance": {
+                  "type": "math",
+                  "op": "add",
+                  "args": [
+                    {
+                      "type": "get",
+                      "path": "actor.move"
+                    },
+                    7
+                  ]
+                },
+                "within": 1,
+                "held": false,
+                "contested": true
+              },
+              "else": ""
+            },
+            "else": ""
+          },
+          "close": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "can",
+                "action": "give_order"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": ">",
+                "left": {
+                  "type": "get",
+                  "path": "actor.move"
+                },
+                "right": 0
+              },
+              "then": {
+                "type": "if",
+                "condition": {
+                  "type": "has",
+                  "target": "actor",
+                  "kind": "trait",
+                  "name": "follower"
+                },
+                "then": {
+                  "type": "board",
+                  "ask": "reachable",
+                  "kind": "foes, objective",
+                  "distance": 99,
+                  "beyond": {
+                    "type": "math",
+                    "op": "add",
+                    "args": [
+                      {
+                        "type": "get",
+                        "path": "actor.move"
+                      },
+                      7
+                    ]
+                  },
+                  "most": 2,
+                  "held": false
+                },
+                "else": {
+                  "type": "board",
+                  "ask": "reachable",
+                  "kind": "foes",
+                  "distance": 99,
+                  "beyond": {
+                    "type": "math",
+                    "op": "add",
+                    "args": [
+                      {
+                        "type": "get",
+                        "path": "actor.move"
+                      },
+                      7
+                    ]
+                  },
+                  "most": 2
+                }
+              },
+              "else": ""
+            },
+            "else": ""
+          }
+        },
+        "lines": [
+          "{description}",
+          "{actor.status}",
+          "{hurt} wound(s) on the next model to fall",
+          "{fired}",
+          "{note}",
+          "could shoot: {fire}",
+          "could fire round shot at: {round}",
+          "could fire grape shot at: {grape}",
+          "could move and shoot: {move_fire}",
+          "could charge: {charge}",
+          "could control by winning that charge: {prize}",
+          "could take: {take}",
+          "could contest (foes stand there): {contest}",
+          "could close in on: {close}"
+        ],
+        "ordered": [
+          "{actor.name}: {actor.status}",
+          "{actor.name} {fired}",
+          "{actor.name} could shoot: {fire}",
+          "{actor.name} could fire round shot at: {round}",
+          "{actor.name} could fire grape shot at: {grape}",
+          "{actor.name} could move and shoot: {move_fire}",
+          "{actor.name} could charge: {charge}",
+          "{actor.name} could control by winning that charge: {prize}",
+          "{actor.name} could take: {take}",
+          "{actor.name} could contest (foes stand there): {contest}",
+          "{actor.name} could close in on: {close}"
         ]
       },
-      "result": "{who} chooses {choice}. {why}"
+      "result": "{who} picks {choice}."
+    },
+    "parley": {
+      "name": "The parley",
+      "parts": {
+        "surroundings": false,
+        "stats": false
+      },
+      "blocks": [
+        {
+          "text": "Your army: {mine}.",
+          "values": {
+            "mine": {
+              "type": "list",
+              "of": "friends",
+              "text": "{name} ({description})"
+            }
+          }
+        },
+        {
+          "text": "Their army: {theirs}.",
+          "values": {
+            "theirs": {
+              "type": "list",
+              "of": "foes",
+              "text": "{name} ({description})"
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "get",
+            "path": "phase.last_round"
+          },
+          "text": "Nobody gives way: make it plain there will be battle today."
+        }
+      ]
     }
   },
   "profiles": {
@@ -5259,7 +8627,7 @@
           ]
         }
       ],
-      "phase": "opening"
+      "phase": "parley"
     }
   }
 }

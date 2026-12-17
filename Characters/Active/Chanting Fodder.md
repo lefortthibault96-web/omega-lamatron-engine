@@ -1,8 +1,8 @@
 ---
 turnip28:
   category: red
-  models: 12
-  panic: 0
+  models: 10
+  panic: 2
   move: 6
   attacks: 1
   inaccuracy: 6
@@ -12,12 +12,14 @@ turnip28:
   smoke: 0
   range: 18
   command: 0
-  leash: 0
-  weapon: black powder
-  commander: ''
+  leash: 6
+  weapon: ''
+  commander: Redbeard The Bloodthirsty
   follow: ''
   conditions: []
-  traits: [coherency, safety_in_numbers]
+  traits: [coherency, follower, safety_in_numbers]
+  items:
+    Black Powder Weapons: {item: black_powder, equipped: true}
 type: Characters
 ---
 ## Description

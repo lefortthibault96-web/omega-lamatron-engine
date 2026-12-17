@@ -18,7 +18,8 @@ MAX_REPLY_SENTENCES = 0                 # cut a character's reply after this man
                                         # another character's line; this is an extra, optional cap.
 
 # --- Rules layer ---
-ACTIVE_RULESET = "risus"                # folder name in Rulesets/ ("freeform" = no stats, DM decides)
+ACTIVE_RULESET = "freeform"             # used when session.json names no ruleset: a folder in Rulesets/, or
+                                        # "freeform" (built in: play without a ruleset, the GM decides)
 MECHANICS_ENABLED = True                # players pick actions and roll on their own (toggle in-game with /mech)
 INTENT_TEMPERATURE = 0.3                # temperature for the "decide" call (keep low: it must follow the rules)
 UNDO_DEPTH = 30                         # how many turns/edits /undo can go back

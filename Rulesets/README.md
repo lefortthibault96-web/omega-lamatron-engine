@@ -18,6 +18,7 @@ Rulesets/<id>/
 If a rule seems to need a change to the Python files, it is a missing feature of the format. Write that down and ask for it; don't patch a `.py` file for one game.
 
 - **id:** lowercase letters, digits, `-` and `_` (`mini6`, `d100s`). It is the folder name and the key under which stats are stored in character sheets.
+- **Freeform** is not a folder: it's built into LAMATRON (play without a ruleset, the GM decides). It is the default, can't be edited or deleted, and `freeform` is not a free id. To build on it, use **New ruleset…** and start from a copy.
 - **Ids inside the ruleset** (stats, actions, conditions, formulas) are lowercase with `_`: `max_hp`, `catch_breath`. The `name` fields are what people read.
 
 ## 2. Two ways to write it
@@ -73,14 +74,20 @@ In the editor's **Rules text** page, writing `[Might]` creates the stat and asks
 ```json
 "conditions": {
   "down":   { "description": "Out of the fight until healed." },
-  "shaken": { "description": "Hands trembling.", "modifiers": { "attack": -2 } }
+  "shaken": { "description": "Hands trembling.", "modifiers": [ { "type": "stat", "stat": "attack", "value": -2 } ] }
 }
 ```
 
-Conditions come and go (`/cond Durg +shaken`); traits are permanent. A **modifier** is a named bonus:
+Conditions come and go (`/cond Durg +shaken`); traits are permanent. Each holds a list of **modifiers**, added on its card with *+ add a modifier*: change a stat, add to or replace the description, how a stat reads, hide a stat, how it is shown, group entity. A *Change a stat* modifier is a named bonus:
 
-- named like a stat (`"might": -1`): that stat changes everywhere it's read;
-- any other name (`"attack": -2`): counted where an action adds it up with `bonus("actor", "attack")`, or added to a value of that name the action works out (`attack = …`).
+- named like a stat (`might -1`): that stat changes everywhere it's read;
+- any other name (`attack -2`): counted where an action adds it up with `bonus("actor", "attack")`, or added to a value of that name the action works out (`attack = …`).
+
+Everything a card does is in one list on it, *What it does*, with one *+ add…* menu. A condition or trait can also run its own steps when they get it, at the start or end of each round, or when it goes (`"on"` in FORMAT.md).
+
+A card can also **react** while an action resolves: "In Charge, when its charge roll is known, if whoever acts has it: roll again". Put the rule on the weapon, trait or condition it belongs to, not an "if they have X" inside the action. The moments (rolls, values, outcomes, start, end) are found in the action by themselves; the action's page lists who reacts there under *Reacting here*, where you drag to set the order. See "Reactions" in FORMAT.md.
+
+A card can also pick **which prompt** its words go in ("Add to the description": *in the prompt*), and give them a line of their own there; on the **Prompts** page, *What goes in, in order* lists the prompt's own text and the cards' lines, to drag. "Use another prompt" switches someone's turns to another prompt (turned into a sheep, they get the sheep prompt). Stats have a *What it does* list too ("You are strong" only when strength is 5 or more), and so do map traits and kinds of object, for their line in *Around you* ("you could take it this turn").
 
 The roll line shows what applied: `Durg attack: shaken -2`.
 
@@ -188,10 +195,11 @@ The full-size example is `Rulesets/turnip28`: a wargame with units, sides taking
 
 | Need | Where (`FORMAT.md` section, editor page) |
 |---|---|
-| Kinds of character (party, mobs, bosses), friend or foe | `categories`, **Friend or foe · reach** |
+| Kinds of character (party, mobs, bosses), friend or foe, allied groups | `categories` with `allies`, **Character sheet**; who an action can target: `aim`, the action's **Targets & range** |
+| Compare all actions (target, range, weight, tags) | **Actions at a glance** |
 | Equipment, armor that wears out | `slots`, `items`, **Items** |
 | Lookup tables (hit location, loot) | `tables`, **Tables**; read with `@table(…)` |
-| Something rolled at every turn start | `turn_start`, **Start of turn** |
+| Something rolled at every turn start | a phase's `turn_start` moment, **Phases** |
 | Rounds, initiative, day/night, "at the end of the day…" | `phases`, **Phases** |
 | Places and the world with their own stats (alert, control, terrain) | `place_sheet`, `world_sheet`, **Places & world** |
 | Units, swarms: several bodies sharing one sheet | a trait with `group` (*Group entities*), **Traits** |
@@ -201,7 +209,11 @@ The full-size example is `Rulesets/turnip28`: a wargame with units, sides taking
 | A commander who decides who goes next | a phase's `chooser`, `prompts`, **Phases** and **Prompts** |
 | A commander who also decides what a unit does (fire or hold) | the `chooser` with `"actions": true`, **Phases** |
 | What the **Comment** button asks | a prompt with the id `comment`, **Prompts** |
-| Moves that make sense (take this, get in range, get behind cover) | `battlemap.goals` and a parameter with `{"goals": […]}`, **Friend or foe · reach** |
+| Moves that make sense (take this, get in range, get behind cover) | `battlemap.goals` with `applies_to`, and a parameter with `{"goals": true}`, **Dynamic context** |
+| Warn someone who's in a foe's line of fire | `battlemap.warnings`, **Dynamic context** |
+| How *Around you* reads (friend/foe words, distances) | `battlemap.words`, **Dynamic context** |
+| Equipment only some can use (Snobs: pistols), stats that follow the weapon | item `who` / `who_text`, a calculated stat reading `item_stat` with `target: "self"`, profile `items`, **Items** |
+| A phase with its own turn prompt (only talk, no map, the armies listed, a line on the last round) | phase `prompt`, prompt `blocks`, `phase.last_round`, `@list(…)`, **Phases** and **Prompts** |
 | Your own question to a character's model | `prompts` (parts of the prompt, text, facts about each option), **Prompts** |
 | Terrain, distance, sight, objectives, charges, retreats | `battlemap`, `board`, `walk`, `flee` (*The battle map in rules*) |
 | A rule some tables play differently ("ask or automatic") | `house_rules`, read as `rules.name`, **Options** |
@@ -228,6 +240,7 @@ Used in action quick-edit cards (click an action's name on a roll card, or type 
 | `check(x)`, `clamp(value: x, low: 5, high: 95)` | one of the ruleset's formulas |
 | `bonus("actor", "attack")` | everything the actor's conditions, traits and equipped items add to `attack` |
 | `has("target", "condition", "down")` | also `"trait"`, `"item"`, `"equipped"` (a slot name); `has("place", "trait", "cleared")` for map places |
+| `tagged("ranged")` | the action has that tag; only in a goal or warning's *Matches when* |
 | `== != < <= > >=`, `and`, `or`, `not` | yes/no |
 | `"Hit for {dmg}"` | text; `{…}` fills in values, parameters, `{actor}`, `{target}` |
 
@@ -240,6 +253,7 @@ Used in action quick-edit cards (click an action's name on a roll card, or type 
 | `add condition "down" to target`, `remove condition "down" from actor` | conditions (on `place`: a place trait) |
 | `outcome "Hit"`, `outcome "Hit", "It bleeds"` | the result shown in the roll line |
 | `log "{target} goes down"` | a line under the roll line |
+| `story "{actor} charges at {target}"` | what happened in plain words: all characters read of the roll with *Story only* |
 | `if …:` / `elif …:` / `else:` | branches |
 | `repeat until a != b, max 20:` | the lines under it, at least once, then until it's true |
 | `hits = @dice_pool(count: actor.models, at_least: 5, label: "shots")` | rolls many dice, counts the successes |
@@ -267,7 +281,7 @@ Test the edges: a character with no sheet (the `??` defaults), a target that is 
 
 - **A unit can die in the middle of its own action.** Costs paid before the main effect (hunger, recoil) can take the last one: follow them with `if actor.models <= 0:` and `@stop(label: "Nothing left")`, or it goes on acting.
 - **Say what happened to the one it happened to.** With the option `speak_after` (Dice before words), put a `tell` in each action and formula where something worth saying happens: "You blunder the order", "You shoot and hurt nobody", "3 of you fall". One short fact per line, no dice, no rules words: the model repeats what it's given.
-- **Orders**: let the officer decide everything (which unit, what it does, whether they go along) with `orders_for` and `activate … order`; the unit then costs one call (its words). See *Orders* in FORMAT.md. `must` keeps officers from forgetting; a phase `hint` tells one with nobody to order what to do about it.
+- **Orders**: let the officer decide everything (which unit, what it does, whether they go along) with `orders_for` and `activate … order`; the unit then costs one call (its words). See *Orders* in FORMAT.md. `must` keeps officers from forgetting; a line in the phase's turn block (`block`, a *Say* under a condition) tells one with nobody to order what to do about it.
 - **Characters only know what they read.** Without the option `results_in_scene` they don't see who fell. Without `info` they march out of range: tell them what's in reach.
 - **"Where to?" is the wrong question.** A small model asked for a direction picks one at random, often toward its own side. Offer goals instead.
 - **End with a phase, not with nothing.** After the last phase characters act freely again. A `next` phase that allows no action (`"allow": ["#aftermath"]`) lets them talk only.
@@ -280,7 +294,7 @@ Test the edges: a character with no sheet (the `??` defaults), a target that is 
 - **Labels:** `roll(2d6, "2d6")` prints `2d6 2d6`; name what the roll is for (`"damage"`, `"dodge ≤{to_dodge}"`).
 - **Formulas that do things:** a formula can have several steps and change stats; its answer is its last line. Values it sets stay inside it, so `crossed` or `contact` must be read in the same place as the `walk`.
 - **Simultaneous blows:** work out both sides' wounds first, then apply them, or the dead won't hit back.
-- **Long scenes:** give phases that write a lot a `checkpoint` (`"round"` or `"end"`). The part that ends is summarised, so the next prompts stay short and nobody loses the thread.
+- **Long scenes:** give phases that write a lot a *New checkpoint* step (in `round_end`, or `phase_end`). The part that ends is summarised, so the next prompts stay short and nobody loses the thread.
 - **Long battles with an LLM:** every unit on the map makes the prompt longer. Past the critical threshold (Settings → Context and summaries) even the start of the current checkpoint gets summarised. If a turn stops with "The prompts alone take … tokens", shorten `rules.md` or the sheets, or use a model with a longer context.
 - **Dividing:** `/` can give fractions; use `//` to round down, as tabletop rules usually do.
 
@@ -289,6 +303,6 @@ Test the edges: a character with no sheet (the `??` defaults), a target that is 
 1. Read `FORMAT.md` and this file, then the ruleset's `rules.md` and `ruleset.json`.
 2. Change only the ruleset folder (unless asked otherwise). Never add game-specific Python.
 3. Keep ids stable. Add, don't rename, unless asked.
-4. Write logic as specs exactly as in `FORMAT.md`. When unsure what a spec looks like, write it in the text syntax in the editor and read the JSON in **Raw JSON**.
+4. Write logic as specs exactly as in `FORMAT.md`. Every step and value type, with its parameters and allowed choices, is listed in `catalog.py` (and in FORMAT.md's *The catalog* table, written from it). When unsure what a spec looks like, write it in the text syntax in the editor and read the JSON in **Raw JSON**.
 5. Keep `rules.md` and each action's `description` in line with what the JSON does.
 6. Check before handing back: the JSON parses, the editor (or `/ruleset <id>`) lists no problems, and each changed action has been rolled with `/check` in a situation that reaches every branch.

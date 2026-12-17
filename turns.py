@@ -144,6 +144,11 @@ def write_scene(agent, path, text):
 MAX_PASSES = 6             # at most this many rounds of summaries before a reply
 
 
+def _one(viewer):
+    """The one character a prompt is for (their latest rolls go in "The GM says", utils.what_happened)."""
+    return viewer[0] if isinstance(viewer, (list, tuple)) and len(viewer) == 1 else None
+
+
 def dynamic_summarize_scene(pm, batcher, agent, system_prompts=None, closing=False, viewer=None):
     """
     The scene as `viewer` (a name or a list of names, see utils.strip_mechanics; None = only what
@@ -166,7 +171,7 @@ def dynamic_summarize_scene(pm, batcher, agent, system_prompts=None, closing=Fal
 
     scene = agent.read_active_scene()
     for left in range(MAX_PASSES, -1, -1):
-        plan = batcher.plan(strip_mechanics(scene, viewer), room, most, parse_collapsed_checkpoints(scene))
+        plan = batcher.plan(strip_mechanics(scene, viewer, story_cut=_one(viewer)), room, most, parse_collapsed_checkpoints(scene))
         if not left or not may or not (plan.collapse or plan.summarize or plan.cut):
             break
         if plan.cost > room:
