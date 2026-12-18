@@ -466,7 +466,7 @@ h3.ph-sec { font-size: 1rem; margin: 18px 0 4px; }
 .sentences.ro * { pointer-events: none; }
 .sentences.ro .addstep, .sentences.ro .stools { display: none; }
 .does-ro { cursor: pointer; } .does-ro * { pointer-events: none; } .does-ro .sentences { padding: 6px 12px; line-height: 1.8; }
-.does-ro .addstep, .does-ro .stools { display: none; }
+.does-ro .addstep, .does-ro .stools, .does-ro .addsel { display: none; }
 .modcard { border: 1px solid var(--line, #2c4a42); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
 .modcard .field { margin: 2px 0; }
 .bpop .popmenu button { text-align: left; background: none; border: 0; color: var(--ink); padding: 6px 8px; border-radius: 5px; cursor: pointer; font: inherit; }
@@ -3133,7 +3133,7 @@ async function edOpen(id) {
     modNormalizeAll(E.data);          // old files: modifiers, prompt, group, show_on_card, in_log → one typed list
     if (E.section === "action" && !(E.data.actions || {})[E.action]) E.section = "rules";
   }
-  E.saved = JSON.stringify([E.data, E.rules]); E.cardEv = null; E.goalEdit = null; E.phEv = null;
+  E.saved = JSON.stringify([E.data, E.rules]); E.cardEv = null; E.goalEdit = null; E.phEv = null; E.phTrees = {};
   E.problems = pack.problems || []; E.dirty = false; E.forceOffered = false;
   document.body.classList.add("editing");
   $("editor").hidden = false;
@@ -3147,6 +3147,7 @@ function edClose() {
   document.body.classList.remove("editing");
 }
 function edChanged() {
+  phSync();
   if (E.builtin) { E.dirty = false; edChangedSilently(); return; }     // Freeform: nothing to save
   E.dirty = JSON.stringify([E.data, E.rules]) !== E.saved;
   $("ed-dirty").hidden = !E.dirty;
@@ -3469,75 +3470,111 @@ function secPhases() {
     ${ids.map(card).join("") || `<p class="hint">No phases yet.</p>`}
     <div class="row" style="gap:8px"><input type="text" id="ph-newname" placeholder="New phase name, e.g. Combat" style="width:260px"><button class="btn" id="ph-add">+ Add a phase</button></div>`;
 }
+function phRoundsNext(ph) {                 // what the steps say about rounds and the next phase (literal values only)
+  const evs = ph.events || {}, find = (l, ty) => (Array.isArray(l) ? l : []).find(s => s && s.type === ty);
+  const r = find(evs.phase_start, "set_rounds"), n = find(evs.phase_end, "next_phase");
+  return { rounds: r && typeof r.value === "number" ? r.value : ph.rounds, next: n && typeof n.phase === "string" ? n.phase : ph.next, calcR: !!(r && typeof r.value !== "number"), calcN: !!(n && typeof n.phase !== "string") };
+}
+function phStepify(ph) {                    // the old Rounds and Then fields as steps
+  const ev = ph.events = ph.events || {};
+  if (ph.rounds !== undefined && ph.rounds !== null && ph.rounds !== "") ev.phase_start = [{ type: "set_rounds", value: +ph.rounds }, ...(ev.phase_start || [])];
+  if (ph.next) ev.phase_end = [...(ev.phase_end || []), { type: "next_phase", phase: ph.next }];
+  delete ph.rounds; delete ph.next; phTidy(ph);
+}
+function phActName(x) {                     // an entry of allow / deny in words
+  const acts = E.data.actions || {}, bi = CAT.phase_builtins || {};
+  if (x.startsWith("#")) return x;
+  if (x in bi) return bi[x].split(":")[0];
+  return (acts[x] || {}).name || x + " (unknown)";
+}
+function phActFind(text) {                  // what was typed or picked: an action id, a #tag or a built-in
+  const s = text.trim(), low = s.toLowerCase(), acts = E.data.actions || {}, bi = CAT.phase_builtins || {};
+  if (!s) return null;
+  if (low === "nothing" || low === "no actions") return "";
+  if (s.startsWith("#")) return "#" + s.slice(1).trim().toLowerCase();
+  for (const [id, a] of Object.entries(acts)) if (id.toLowerCase() === low || String((a || {}).name || "").toLowerCase() === low) return id;
+  for (const [id, l] of Object.entries(bi)) if (id === low || l.split(":")[0].toLowerCase() === low) return id;
+  return null;
+}
+function phActsList(pid, ph, which) {
+  const a = ph.actions || {}, cur = Array.isArray(a[which]) ? a[which] : null, d = `data-ph="${edEsc(pid)}"`, dl = `dl-pact-${which}-${pid.replace(/\W+/g, "_")}`;
+  const acts = E.data.actions || {}, bi = CAT.phase_builtins || {}, used = cur || [];
+  const tags = [...new Set(Object.values(acts).flatMap(x => (x && x.tags) || []).map(t => "#" + String(t).toLowerCase()))].filter(t => !used.includes(t));
+  const opts = [...Object.entries(acts).filter(([id, x]) => !used.includes(id) && !(x || {}).automatic).map(([id, x]) => [(x || {}).name || id, id]),
+    ...tags.map(t => [t, "every action with this tag"]), ...Object.entries(bi).filter(([id]) => !used.includes(id)).map(([id, l]) => [l.split(":")[0], l])];
+  if (which === "allow" && !(cur && !cur.length)) opts.push(["nothing", "no actions at all"]);
+  const chips = cur && !cur.length ? [`<span class="actchip">no actions at all <button class="x" ${d} data-pacrm="${which}" data-v="" title="Remove" aria-label="Remove">✕</button></span>`]
+    : used.map(x => `<span class="actchip" title="${edEsc(bi[x] || "")}">${edEsc(phActName(x))} <button class="x" ${d} data-pacrm="${which}" data-v="${edEsc(x)}" title="Remove" aria-label="Remove ${edEsc(phActName(x))}">✕</button></span>`);
+  const empty = which === "allow" ? "every action" : "nothing";
+  return `<div class="field" style="width:auto"><span>${which === "allow" ? "Allows" : "Forbids"}</span><div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+    ${chips.join("") || `<span class="hint" style="margin:0">${empty}</span>`}
+    <input ${d} data-pacadd="${which}" list="${dl}" placeholder="+ an action, #tag…" style="width:200px" aria-label="Add to ${which === "allow" ? "allows" : "forbids"}">
+    <datalist id="${dl}">${opts.map(([v, l]) => `<option value="${edEsc(v)}">${edEsc(l)}</option>`).join("")}</datalist></div></div>`;
+}
+function phValPart(pid, ev, label, cur) {     // a value of the phase (a turn setting, a stage's condition) in the builder
+  const d = `data-ph="${edEsc(pid)}"`;
+  return `<div class="does-g"><div class="does-h"><button class="linkbtn" ${d} data-pev="${ev}" title="${cur === ev ? "Done" : "Edit"}">${edEsc(label)}</button></div>
+    ${cur === ev ? `<div id="blocks">${renderBlocksRoot()}</div>` : `<div class="does-ro" ${d} data-pev="${ev}" title="Click to edit">${roSentences({ pid, ev }, (v) => { const was = E.phEv; E.phEv = v; return was; })}</div>`}</div>`;
+}
+function phValLead() {                       // the first words of a phase value being edited
+  const ev = E.phEv.ev, ph = phAll()[E.phEv.pid] || {};
+  return ev.startsWith("tps:") ? "when" : "";
+}
 // ---------- Phases in the new form: a turn order from the catalog's menu, the moments' steps, the turn block ----------
 function phNewCard(pid, all, ids, acts, opt) {
-  const ph = all[pid], t = ph.turns, a = ph.actions || {}, d = `data-ph="${edEsc(pid)}"`;
-  const T = CAT.turns || {}, te = T[t.type] || T.free || { label: t.type, params: [] }, EV = CAT.phase_events || {}, onlyOn = phAllowList(a) !== null;
+  const ph = all[pid], t = ph.turns, d = `data-ph="${edEsc(pid)}"`;
+  const T = CAT.turns || {}, te = T[t.type] || T.free || { label: t.type, params: [] }, EV = CAT.phase_events || {};
   const cur = E.phEv && E.phEv.pid === pid ? E.phEv.ev : null;
-  const evs = ph.events || {}, count = (l) => Array.isArray(l) && l.length ? ` (${l.length} step${l.length > 1 ? "s" : ""})` : "";
+  const evs = ph.events || {};
   const hookCount = Object.values(ph.hooks || {}).reduce((n, l) => n + (l || []).length, 0);
-  const bi = CAT.phase_builtins || {};
-  const biOn = (id) => id === "just_talk" ? !(a.deny || []).includes(id) : id === "comment" ? (a.allow || []).includes(id) : phAllowed(ph, id, []);
-  const head = (s) => s[0].toUpperCase() + s.slice(1);
+  const head = (s) => s[0].toUpperCase() + s.slice(1), rn = phRoundsNext(ph);
+  const shown = (p) => t[p.name] !== undefined || p.required || (E.phTpShow || {})[`${pid}|${p.name}`];
+  const params = te.params || [], left = params.filter(p => !shown(p));
+  const old = (ph.rounds !== undefined && ph.rounds !== null && ph.rounds !== "") || !!ph.next;
   return `<details class="ph-card" ${E.phOpen[pid] ? "open" : ""} data-phcard="${edEsc(pid)}"><summary>${edEsc(ph.name || pid)}
-      <span class="hint">${edEsc(te.label.toLowerCase())}${ph.rounds ? ` · ${ph.rounds} round${ph.rounds > 1 ? "s" : ""}` : ""}${ph.next && all[ph.next] ? ` · then ${edEsc(all[ph.next].name || ph.next)}` : ""}</span></summary>
+      <span class="hint">${edEsc(te.label.toLowerCase())}${rn.rounds ? ` · ${rn.rounds} round${rn.rounds > 1 ? "s" : ""}` : rn.calcR ? " · rounds worked out" : ""}${rn.next && all[rn.next] ? ` · then ${edEsc(all[rn.next].name || rn.next)}` : rn.calcN ? " · then: worked out" : ""}</span></summary>
     <div class="ph-grid">
       <label class="field"><span>Name</span><input type="text" ${d} data-pf="name" value="${edEsc(ph.name || "")}"></label>
-      <label class="field"><span>Mode while it lasts</span><select ${d} data-pf="mode">${PH_MODES.map(([v, x]) => opt(v, x, ph.mode || "")).join("")}</select></label>
-      <label class="field"><span>Rounds (empty: until you end it)</span><input type="number" min="1" step="1" ${d} data-pf="rounds" value="${ph.rounds ?? ""}"></label>
-      <label class="field"><span>Turn prompt</span><select ${d} data-pf="prompt">${opt("", "the usual one", ph.prompt || "")}${Object.entries(E.data.prompts || {}).map(([k, p]) => opt(k, (p || {}).name || k, ph.prompt || "")).join("")}</select></label>
-      <label class="field"><span>Then</span><select ${d} data-pf="next">${opt("", "no phase", ph.next || "")}${ids.filter(x => x !== pid).map(x => opt(x, all[x].name || x, ph.next)).join("")}</select></label>
     </div>
-    <label class="field"><span>How it's played (the characters read this while the phase lasts)</span>
-      <textarea ${d} data-pf="description" rows="3">${edEsc(ph.description || "")}</textarea></label>
-    <div class="ph-sec">Turn order</div>
-    <div class="row" style="gap:10px;align-items:center"><select ${d} data-pturn aria-label="Turn order">${Object.entries(T).map(([k, x]) => opt(k, x.label, t.type)).join("")}</select>
-      <span class="hint" style="margin:0">${edEsc(te.help || "")}</span></div>
-    <div class="ph-turnp">${(te.params || []).map(p => phTurnParam(pid, t, p, d, opt)).join("")}</div>
-    <div class="ph-sec">Actions in this phase</div>
-    <div class="row" style="gap:10px;align-items:center"><span class="hint" style="margin:0">Actions not ticked here are not offered.</span>
-      <label class="toggle"><input type="checkbox" ${d} data-pf="only" ${onlyOn ? "checked" : ""}> new actions start unticked</label></div>
-    <div class="ph-acts">${acts.map(([id, x]) => `<label><input type="checkbox" ${d} data-pact="${edEsc(id)}" ${phAllowed(ph, id, x.tags) ? "checked" : ""}> ${edEsc(x.name || id)}</label>`).join("")}
-      ${Object.entries(bi).map(([id, x]) => `<label class="hint" style="margin:0" title="${edEsc(x)}"><input type="checkbox" ${d} ${["just_talk", "comment"].includes(id) ? `data-pbi="${id}"` : `data-pact="${id}"`} ${biOn(id) ? "checked" : ""}> ${edEsc(head(x.split(":")[0]))}</label>`).join("")}</div>
-    ${(a.allow || []).concat(a.deny || []).some(x => x.startsWith("#")) ? `<p class="hint">Also by tag (Raw JSON): ${edEsc([...(a.allow || []).filter(x => x.startsWith("#")).map(x => "only " + x), ...(a.deny || []).filter(x => x.startsWith("#")).map(x => "not " + x)].join(", "))}</p>` : ""}
-    <div class="ph-sec">What happens</div>
-    ${doesList([...Object.entries(EV).map(([k, l]) => [k, head(l), !!(evs[k] || []).length]), ["block", "Lines for each turn's prompt", !!(ph.block || []).length]], cur,
-      (k) => roSentences({ pid, ev: k }, (v) => { const was = E.phEv; E.phEv = v; return was; }), (k) => `${d} data-pev="${k}"`, (k) => `${d} data-pevclear="${k}"`,
-      Object.fromEntries([...Object.keys(EV).map(k => [k, ["turn_start", "turn_end"].includes(k) ? "Steps run like an action's, with whoever's turn it is as the actor. The steps of the “Phase” group work only in these lists." : "Steps run like an action's, with nobody as the actor (“For each” runs its steps for each character or place). The steps of the “Phase” group work only in these lists."]),
-        ["block", "Worked out for whoever's turn it is. Each “Say” is a line added, in brackets, to what the GM says. Conditions can read the phase: phase.round, phase.last_turn…"]]), `${d} data-paddev="1"`)}
+    ${old ? `<div class="row" style="gap:10px;align-items:center;margin:4px 0"><span class="hint" style="margin:0">This phase still has ${[ph.rounds ? `“${ph.rounds} rounds”` : "", ph.next ? `“then ${edEsc((all[ph.next] || {}).name || ph.next)}”` : ""].filter(Boolean).join(" and ")} as a field. They work, but are now steps (“Lasts … rounds” when the phase starts, “Then start a phase” when it ends).</span>
+      <button class="btn" ${d} data-pstepify="1">Turn into steps</button></div>` : ""}
+    <div class="does-g"><div class="does-h"><button class="linkbtn" ${d} data-pev="all" title="${cur === "all" ? "Done" : "Edit"}">How it works</button></div>
+      ${cur === "all" ? `<div id="blocks">${renderBlocksRoot()}</div>` : `<div class="does-ro" ${d} data-pev="all" title="Click to edit">${roSentences({ pid, ev: "all" }, (v) => { const was = E.phEv; E.phEv = v; return was; })}</div>`}</div>
     ${hookCount ? `<div class="ph-sec">Older steps (still run, before the steps above)</div>${PH_EVENTS.map(([ev, label]) => { const hs = (ph.hooks || {})[ev] || []; return hs.length ? `<div class="ph-ev"><div class="hint"><strong>${label}</strong></div>${hs.map((h, i) => phHookHtml(pid, ev, i, h)).join("")}</div>` : ""; }).join("")}` : ""}
     <div class="row" style="margin-top:12px"><button class="btn" ${d} data-pdel title="Remove this phase">Remove ${edEsc(ph.name || pid)}</button></div>
   </details>`;
 }
-function phTurnParam(pid, t, p, d, opt) {
+function phTurnParam(pid, t, p, d, opt, cur) {
   p = { ...p, label: (p.label || p.name)[0].toUpperCase() + (p.label || p.name).slice(1) };
-  const v = t[p.name], key = `${pid}|tp|${p.name}`, cats = edCats();
+  const v = t[p.name], cats = edCats();
   const gname = (g) => (Array.isArray(g) ? g : [g]).map(x => (cats[x] || {}).name || x).join(" & ");
+  const rm = p.required ? "" : `<button class="x" ${d} data-tpdel="${p.name}" title="Remove this setting" aria-label="Remove ${edEsc(p.label)}">✕</button>`;
+  const wrap = (inner) => `<div class="row" style="gap:6px;align-items:end">${inner}${rm}</div>`;
   if (p.kind === "value" || p.kind === "value?")
-    return `<label class="field"><span>${edEsc(p.label)}</span><input type="text" class="mono" ${d} data-tp="${p.name}" value="${edEsc(phFormula(key, v))}" placeholder="${p.kind === "value?" ? "empty: none" : ""}" spellcheck="false">${E.phErr[key] ? `<span class="bad">${edEsc(E.phErr[key])}</span>` : ""}</label>`;
+    return `<div class="row" style="gap:6px;align-items:start"><div style="flex:1">${phValPart(pid, "tp:" + p.name, p.label, cur)}</div>${rm}</div>`;
   if (p.kind === "choice")
-    return `<label class="field"><span>${edEsc(p.label)}</span><select ${d} data-tp="${p.name}">${p.choices.map(([c, x]) => opt(c, x, String(v ?? p.default ?? ""))).join("")}</select></label>`;
+    return wrap(`<label class="field"><span>${edEsc(p.label)}</span><select ${d} data-tp="${p.name}">${p.choices.map(([c, x]) => opt(c, x, String(v ?? p.default ?? ""))).join("")}</select></label>`);
   if (p.kind === "prompt")
-    return `<label class="field"><span>${edEsc(p.label)}</span><select ${d} data-tp="${p.name}">${opt("", "nobody decides", v || "")}${Object.entries(E.data.prompts || {}).map(([k, x]) => opt(k, (x || {}).name || k, v || "")).join("")}</select></label>`;
+    return wrap(`<label class="field"><span>${edEsc(p.label)}</span><select ${d} data-tp="${p.name}">${opt("", "(pick a prompt)", v || "")}${Object.entries(E.data.prompts || {}).map(([k, x]) => opt(k, (x || {}).name || k, v || "")).join("")}</select></label>`);
   if (p.kind === "first") {
     const gs = Array.isArray(t.sides) ? t.sides : [];
-    return `<label class="field"><span>${edEsc(p.label)}</span><select ${d} data-tp="${p.name}">${opt("roll", "a roll-off", v || "roll")}${opt("same", "the same as the phase before", v || "roll")}${gs.flat().map(g => opt(g, gname(g), v || "roll")).join("")}</select></label>`;
+    return wrap(`<label class="field"><span>${edEsc(p.label)}</span><select ${d} data-tp="${p.name}">${opt("roll", "a roll-off", v || "roll")}${opt("same", "the same as the phase before", v || "roll")}${gs.flat().map(g => opt(g, gname(g), v || "roll")).join("")}</select></label>`);
   }
   if (p.kind === "groups") {
     const gs = Array.isArray(v) ? v : [], used = gs.flat(), left = Object.entries(cats).filter(([id]) => !used.includes(id));
-    return `<div class="field"><span>${edEsc(p.label)}</span><div class="ph-groups">${gs.map((g, gi) => `<span class="ph-g">${gi + 1}. ${edEsc(gname(g))}
+    return wrap(`<div class="field"><span>${edEsc(p.label)}</span><div class="ph-groups">${gs.map((g, gi) => `<span class="ph-g">${gi + 1}. ${edEsc(gname(g))}
       <button ${d} data-tpg="up" data-tpn="${p.name}" data-gi="${gi}" title="Earlier" aria-label="Move earlier" ${gi ? "" : "disabled"}>↑</button><button ${d} data-tpg="del" data-tpn="${p.name}" data-gi="${gi}" title="Remove" aria-label="Remove">✕</button></span>`).join("")}
       ${left.length ? `<select ${d} data-tp="${p.name}" aria-label="Add a group">${opt("", "+ a group…", "")}${left.map(([id, g]) => opt(id, (g || {}).name || id, "")).join("")}</select>` : ""}
-      ${Object.keys(cats).length ? "" : `<span class="bad">This ruleset has no groups yet (add them at the table).</span>`}</div></div>`;
+      ${Object.keys(cats).length ? "" : `<span class="bad">This ruleset has no groups yet (add them at the table).</span>`}</div></div>`);
   }
   if (p.kind === "stages") {
     const st = Array.isArray(v) ? v : [], acts = Object.entries(E.data.actions || {});
-    return `<div class="field"><span>${edEsc(p.label)}: everyone a stage fits acts before the next one (none: one stage for all)</span>
-      ${st.map((s, i) => { const k = `${pid}|tp|stage|${i}`; return `<div class="row" style="gap:10px;align-items:end;flex-wrap:wrap;margin:3px 0">
+    return `<div class="field"><span>${edEsc(p.label)}: everyone a stage fits acts before the next one ${rm}</span>
+      ${st.map((s, i) => `<div class="ph-hook"><div class="row" style="gap:10px;align-items:end;flex-wrap:wrap">
         <label class="field" style="margin:0"><span>Stage ${i + 1}</span><input type="text" ${d} data-tps="name:${i}" value="${edEsc(s.name || "")}"></label>
-        <label class="field" style="flex:1;min-width:220px;margin:0"><span>Who fits (empty: everyone)</span><input type="text" class="mono" ${d} data-tps="if:${i}" value="${edEsc(phFormula(k, s.if))}" spellcheck="false">${E.phErr[k] ? `<span class="bad">${edEsc(E.phErr[k])}</span>` : ""}</label>
         <label class="field" style="margin:0"><span>Or through (an order)</span><select ${d} data-tps="through:${i}">${opt("", "—", s.through || "")}${acts.map(([k2, x]) => opt(k2, x.name || k2, s.through || "")).join("")}</select></label>
-        <button class="x" ${d} data-tpsdel="${i}" title="Remove the stage" aria-label="Remove the stage">✕</button></div>`; }).join("")}
+        <span style="flex:1"></span><button class="x" ${d} data-tpsdel="${i}" title="Remove the stage" aria-label="Remove the stage">✕</button></div>
+        ${phValPart(pid, "tps:" + i, "Who fits", cur)}</div>`).join("")}
       <button class="addstep" ${d} data-tpsadd="1">+ a stage</button></div>`;
   }
   return "";
@@ -3575,6 +3612,19 @@ $("ed-body").addEventListener("change", (e) => {          // the new form: turn 
   const t = e.target, ds = t.dataset || {}; if (E.section !== "phases" || !ds.ph) return;
   const ph = phAll()[ds.ph]; if (!ph || !ph.turns) return;
   if (ds.paddev !== undefined) { if (!t.value) return; phTidy(ph); E.phEv = { pid: ds.ph, ev: t.value }; e.stopImmediatePropagation(); prKeepScroll(); return; }
+  if (ds.pacadd) {                     // an action, a #tag or a built-in added to allows / forbids
+    const x = phActFind(t.value); e.stopImmediatePropagation(); if (x === null) { t.value = ""; return; }
+    const acts = phActs(ph), w = ds.pacadd;
+    if (x === "") acts.allow = []; else acts[w] = [...new Set([...(Array.isArray(acts[w]) ? acts[w] : []), x])];
+    phTidy(ph); edChanged(); prKeepScroll(); return;
+  }
+  if (ds.tpadd !== undefined) {        // "+ a setting": show it (a value opens in the builder)
+    const p = ((CAT.turns || {})[ph.turns.type] || { params: [] }).params.find(x => x.name === t.value); e.stopImmediatePropagation(); if (!p) return;
+    E.phTpShow = E.phTpShow || {}; E.phTpShow[`${ds.ph}|${p.name}`] = true;
+    if (p.kind === "stages") ph.turns.stages = [...(ph.turns.stages || []), { name: "" }];
+    if (p.kind === "value" || p.kind === "value?") { phTidy(ph); E.phEv = { pid: ds.ph, ev: "tp:" + p.name }; }
+    edChanged(); prKeepScroll(); return;
+  }
   if (ds.pturn !== undefined) {
     const old = ph.turns, nt = JSON.parse(JSON.stringify(((CAT.turns || {})[t.value] || {}).default || { type: t.value }));
     if (nt.type === "sides" && Array.isArray(old.groups)) nt.sides = old.groups;           // keep the groups when switching
@@ -3604,15 +3654,20 @@ $("ed-body").addEventListener("change", (e) => {          // the new form: turn 
   e.stopImmediatePropagation(); phTidy(ph); edChanged(); prKeepScroll();
 }, true);
 $("ed-body").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-tpg],[data-tpsadd],[data-tpsdel],[data-pev],[data-pevclear],[data-pconvert]"); if (!b || E.section !== "phases") return;
+  const b = e.target.closest("[data-tpg],[data-tpsadd],[data-tpsdel],[data-tpdel],[data-pacrm],[data-pstepify],[data-pev],[data-pevclear],[data-pconvert]"); if (!b || E.section !== "phases") return;
   const pid = b.dataset.ph, ph = phAll()[pid]; if (!ph) return;
   e.stopImmediatePropagation();
   if (b.dataset.pconvert) { phAll()[pid] = phToNew(ph); E.phOpen[pid] = true; E.phText = {}; E.phErr = {}; }
+  else if (b.dataset.pstepify) phStepify(ph);
+  else if (b.dataset.pacrm) { const acts = phActs(ph), w = b.dataset.pacrm, v = b.dataset.v;
+    if (w === "allow" && v === "" && Array.isArray(acts.allow) && !acts.allow.length) delete acts.allow; else if (Array.isArray(acts[w])) acts[w] = acts[w].filter(x => x !== v);
+    if (w === "allow" && Array.isArray(acts.allow) && !acts.allow.length) delete acts.allow; phTidy(ph); }
+  else if (b.dataset.tpdel) { const n = b.dataset.tpdel; delete ph.turns[n]; if (E.phTpShow) delete E.phTpShow[`${pid}|${n}`]; if (E.phEv && E.phEv.pid === pid && E.phEv.ev === "tp:" + n) E.phEv = null; }
   else if (b.dataset.pevclear) { const k = b.dataset.pevclear; if (k === "block") delete ph.block; else if (ph.events) delete ph.events[k]; E.phEv = null; phTidy(ph); }
   else if (b.dataset.pev) { phTidy(ph); E.phEv = E.phEv && E.phEv.pid === pid && E.phEv.ev === b.dataset.pev ? null : { pid, ev: b.dataset.pev }; prKeepScroll(); return; }
   else if (b.dataset.tpg) { const g = ph.turns[b.dataset.tpn], gi = +b.dataset.gi; if (b.dataset.tpg === "del") g.splice(gi, 1); else if (gi) [g[gi - 1], g[gi]] = [g[gi], g[gi - 1]]; }
   else if (b.dataset.tpsadd) ph.turns.stages = [...(ph.turns.stages || []), { name: "" }];
-  else { ph.turns.stages.splice(+b.dataset.tpsdel, 1); if (!ph.turns.stages.length) delete ph.turns.stages; E.phText = {}; }
+  else { ph.turns.stages.splice(+b.dataset.tpsdel, 1); if (!ph.turns.stages.length) delete ph.turns.stages; E.phText = {}; if (E.phEv && E.phEv.pid === pid && E.phEv.ev.startsWith("tps:")) E.phEv = null; }
   edChanged(); prKeepScroll();
 }, true);
 // ---------- Prompts: the ruleset's own questions to a character ("prompts", custom_prompts.py) ----------
@@ -4359,7 +4414,20 @@ function refScan() {
   for (const [wid, w] of Object.entries(bm.warnings || {})) walk(w, { sec: "aims", id: wid, label: `warning “${w.name || wid}”`, part: "Dynamic context" });
   if (bm.threats) walk(bm.threats, { sec: "aims", id: "threats", label: "the warning", part: "Dynamic context" });
   if (bm.capture && typeof bm.capture.trait === "string") add("trait", bm.capture.trait, { sec: "aims", id: "capture", label: "taking objectives (only those with it)", part: "Dynamic context" }, "reads");
+  for (const [pid, ph] of Object.entries(d.phases || {})) {        // a phase: each of its lines on its own
+    if (!ph || typeof ph !== "object") continue;
+    const w = (x, part) => walk(x, { sec: "phases", id: pid, label: `phase “${ph.name || pid}”`, part, phpart: true });
+    const t = ph.turns || {};
+    (Array.isArray(t.stages) ? t.stages : []).forEach(st => w(st, `stage “${(st && st.name) || "…"}”`));
+    if (t.decider !== undefined) w(t.decider, "who decides who goes");
+    if (t.pick !== undefined) w(t.pick, "who is offered first");
+    if (t.value !== undefined) w(t.value, "initiative");
+    for (const [ev, l] of Object.entries(ph.events || {})) w(l, ((CAT.phase_events || {})[ev] || ev));
+    if (ph.block) w(ph.block, "each turn's prompt");
+    for (const k of ["hooks", "victory", "hints", "chooser", "initiative", "stages"]) if (ph[k] !== undefined) w(ph[k], "older steps");
+  }
   for (const [k, [part, sec]] of Object.entries(REF_SECS)) {
+    if (k === "phases") continue;
     const v = d[k]; if (v == null) continue;
     if (v && typeof v === "object" && !Array.isArray(v) && (k === "phases" || k === "prompts" || k === "tables")) for (const [id, x] of Object.entries(v)) walk(x, { sec, id, label: `${part.replace(/s$/, "").toLowerCase()} “${(x && x.name) || id}”`, part });
     else walk(v, { sec, id: k, label: part, part });
@@ -4433,8 +4501,10 @@ $("ed-body").addEventListener("click", (e) => {
   if (sec === "action") { E.section = "action"; E.action = id; E.btab = a.dataset.reftab || "resolve"; E.tpl = null; }
   else if (sec === "formula") { E.section = "formula"; E.formula = id; }
   else if (sec === "traits" || sec === "conditions" || sec === "items") { E.section = sec; if (sec !== "items") { E.open = E.open || new Set(); E.open.add(sec + ":" + id); } }
+  else if (sec === "phases") { E.section = sec; E.phOpen = { ...(E.phOpen || {}), [id]: true }; }
   else E.section = sec;
   edRenderNav(); edRenderBody();
+  if (sec === "phases") { const c = document.querySelector(`[data-phcard="${CSS.escape(id)}"]`); if (c) c.scrollIntoView({ block: "start" }); }
   if (sec === "traits" || sec === "conditions") { const c = document.querySelector(`[data-cat="${sec}"][data-entry="${CSS.escape(id)}"]`); if (c) c.scrollIntoView({ block: "start" }); }
 });
 
@@ -5564,7 +5634,194 @@ function catBuild(c) {
     if (e.use !== "value") { STMT_TYPES.push(t); if (!e.container) STEP_NAMES[t] = e.menu || e.label; }
     if (e.use !== "step") { VALUE_TYPES.push(t); KIND_NAMES[t] = e.noun || e.label.toLowerCase(); }
   }
+  phRegister();
 }
+// ---------- A phase as one block of sentences (editor only: the file keeps its keys) ----------
+// The phase's settings are read into a tree of lines (ph_while, ph_turns with its ph_stage / ph_decides / ph_pick,
+// ph_moment, ph_prompt) and written back after every change (phSync).
+const PH_MOMENTS = ["phase_start", "round_start", "turn_start", "turn_end", "round_end", "phase_end"];
+function phRegister() {
+  const T = CAT.turns || {}, ent = {
+    ph_while: { label: "While it lasts", params: [{ name: "description", kind: "longtext", label: "how it's played (the characters read this while the phase lasts)" }, { name: "mode", kind: "choice", label: "mode", choices: PH_MODES.map(([v, t]) => [v, v ? t : "the current mode"]) },
+      { name: "prompt", kind: "prompt", label: "turn prompt" }, { name: "acts", kind: "phacts", label: "actions" },
+      { name: "must_act", kind: "choice", label: "on their turn", choices: [["false", "they may just talk"], ["true", "everyone has to act"]] },
+      { name: "comment", kind: "choice", label: "comment first", choices: [["false", "no comment first"], ["true", "they may comment first"]] }],
+      sentence: "the characters read {description}. Mode {mode}, turn prompt: {prompt}. Actions: {acts}. On their turn {must_act}; {comment}." },
+    ph_turns: { label: "Turns", params: [{ name: "kind", kind: "choice", label: "turns", choices: Object.entries(T).map(([k, x]) => [k, x.label.toLowerCase()]) },
+      { name: "sides", kind: "groups", label: "the sides" }, { name: "groups", kind: "groups", label: "the groups, in order" },
+      { name: "first", kind: "first", label: "who starts" }, { name: "allies", kind: "choice", label: "allied groups", choices: [["false", "each plays on its own"], ["true", "play as one side"]] },
+      { name: "value", kind: "value", label: "initiative" }, { name: "reroll", kind: "choice", label: "worked out", choices: [["false", "once"], ["true", "again every round"]] }],
+      sentence: [{ when: { kind: "sides" }, text: "{kind}: {sides}; who starts: {first}; allied groups: {allies}" }, { when: { kind: "groups" }, text: "{kind}: {groups}" },
+        { when: { kind: "initiative" }, text: "{kind}: highest {value} first, worked out {reroll}" }, { text: "{kind}" }] },
+    ph_stage: { label: "Stage", params: [{ name: "name", kind: "lit?", label: "name" }, { name: "if", kind: "value?", label: "who fits" }, { name: "through", kind: "phaction", label: "or through an order" }],
+      sentence: "stage “{name}”: whoever fits {if}; reached through an order: {through}" },
+    ph_decides: { label: "Who decides", params: [{ name: "decider", kind: "value", label: "the highest decides (0: never)" }, { name: "prompt", kind: "prompt", label: "with the prompt" },
+      { name: "actions", kind: "choice", label: "they choose", choices: [["false", "who goes"], ["true", "who goes and the action"]] }],
+      sentence: "who decides: the highest of the side on {decider} (0: never), with the prompt {prompt}; they choose {actions}" },
+    ph_pick: { label: "Who goes first", params: [{ name: "pick", kind: "value", label: "the highest goes first" }], sentence: "who of the side is offered first: the highest on {pick}" },
+  };
+  for (const [t, e] of Object.entries(ent)) {
+    CAT.entries[t] = { ...e, use: "step", hidden: true, group: "phase" };
+    BLOCKS[t] = { label: e.label, help: "", group: "phase", cat: "effect", fields: e.params.map(pp => [pp.name, pp.kind === "choice" ? "select" : pp.kind, pp.label || "", pp.choices]) };
+  }
+}
+function phTreeOf(ph) {
+  const t = ph.turns || { type: "free" }, a = ph.actions || {}, evs = ph.events || {};
+  const allow = Array.isArray(a.allow) ? a.allow.filter(x => x !== "comment") : undefined, deny = (a.deny || []).filter(x => x !== "just_talk");
+  const W = { type: "ph_while", description: ph.description || "", mode: ph.mode || "", prompt: ph.prompt || "", allow: Array.isArray(a.allow) && a.allow.length && !allow.length ? undefined : allow, deny,
+    must_act: (a.deny || []).includes("just_talk") ? "true" : "false", comment: (a.allow || []).includes("comment") ? "true" : "false" };
+  const kids = [...(Array.isArray(t.stages) ? t.stages : []).map(s => ({ type: "ph_stage", name: s.name || "", ...(s.if !== undefined ? { if: s.if } : {}), through: s.through || "" }))];
+  if (t.decider !== undefined || t.decider_prompt) kids.push({ type: "ph_decides", ...(t.decider !== undefined ? { decider: t.decider } : {}), prompt: t.decider_prompt || "", actions: String(t.decider_actions || "false") });
+  if (t.pick !== undefined) kids.push({ type: "ph_pick", pick: t.pick });
+  const T = { type: "ph_turns", kind: t.type || "free", sides: t.sides || [], groups: t.groups || [], first: t.first || "roll", allies: String(t.allies || "false"), value: t.value, reroll: String(t.reroll || "false"), steps: kids };
+  const steps = [W, T, ...PH_MOMENTS.filter(k => Array.isArray(evs[k]) && evs[k].length).map(k => ({ type: "ph_moment", ev: k, steps: evs[k] }))];
+  if (Array.isArray(ph.block) && ph.block.length) steps.push({ type: "ph_prompt", steps: ph.block });
+  return { type: "sequence", steps };
+}
+function phFromTree(tree, ph) {
+  const order = (o, n) => { const out = {}; for (const k of Object.keys(o || {})) if (k in n) out[k] = n[k]; for (const k of Object.keys(n)) if (!(k in out)) out[k] = n[k]; return out; };
+  const L = tree.steps || [], W = L.find(s => s.type === "ph_while") || {}, T = L.find(s => s.type === "ph_turns") || { kind: "free", steps: [] };
+  if (W.description) ph.description = W.description; else delete ph.description;
+  if (W.mode) ph.mode = W.mode; else delete ph.mode;
+  if (W.prompt) ph.prompt = W.prompt; else delete ph.prompt;
+  const acts = {};     // "comment" in allow only offers it; [] = no actions at all (then no comment either)
+  if (Array.isArray(W.allow)) acts.allow = W.allow.length && W.comment === "true" ? [...W.allow, "comment"] : [...W.allow];
+  else if (W.comment === "true") acts.allow = ["comment"];
+  const deny = [...(W.deny || []), ...(W.must_act === "true" ? ["just_talk"] : [])];
+  if (deny.length) acts.deny = deny;
+  if (Object.keys(acts).length) ph.actions = order(ph.actions, acts); else delete ph.actions;
+  const old = ph.turns || {}, nt = {};
+  for (const [k, v] of Object.entries(old)) if (!["type", "sides", "groups", "first", "allies", "value", "reroll", "stages", "pick", "decider", "decider_prompt", "decider_actions"].includes(k)) nt[k] = v;
+  nt.type = T.kind;
+  if (T.kind === "initiative") { if (T.value !== undefined) nt.value = T.value; if (T.reroll === "true") nt.reroll = "true"; }
+  if (T.kind === "groups") nt.groups = T.groups || [];
+  if (T.kind === "sides") {
+    nt.sides = T.sides || [];
+    if (T.allies === "true") nt.allies = "true";
+    if (T.first && (T.first !== "roll" || old.first === "roll")) nt.first = T.first;
+    const st = (T.steps || []).filter(s => s.type === "ph_stage").map(s => ({ name: s.name || "", ...(s.if != null ? { if: s.if } : {}), ...(s.through ? { through: s.through } : {}) }));
+    if (st.length) nt.stages = st;
+    const pk = (T.steps || []).find(s => s.type === "ph_pick"); if (pk && pk.pick != null) nt.pick = pk.pick;
+    const dc = (T.steps || []).find(s => s.type === "ph_decides");
+    if (dc) { if (dc.decider != null) nt.decider = dc.decider; if (dc.prompt) nt.decider_prompt = dc.prompt; if (dc.actions === "true") nt.decider_actions = "true"; }
+  }
+  ph.turns = order(old, nt);
+  const evs = {};
+  for (const s of L) if (s.type === "ph_moment" && Array.isArray(s.steps) && s.steps.length) evs[s.ev] = s.steps;
+  if (Object.keys(evs).length) ph.events = order(ph.events, evs); else delete ph.events;
+  const pr = L.find(s => s.type === "ph_prompt");
+  if (pr && Array.isArray(pr.steps) && pr.steps.length) ph.block = pr.steps; else delete ph.block;
+}
+function phTree(pid) {                 // the tree being edited (kept, so the editor's handlers can change it in place)
+  const ph = phAll()[pid]; E.phTrees = E.phTrees || {};
+  const c = E.phTrees[pid];
+  if (!c || c.src !== ph) E.phTrees[pid] = { src: ph, tree: phTreeOf(ph) };
+  return E.phTrees[pid].tree;
+}
+function phSync() {
+  if (!E.phEv || E.phEv.ev !== "all" || E.section !== "phases") return;
+  const ph = phAll()[E.phEv.pid], c = (E.phTrees || {})[E.phEv.pid]; if (!ph || !c || c.src !== ph) return;
+  phFromTree(c.tree, ph);
+}
+const phGroupName = (g) => (Array.isArray(g) ? g : [g]).map(x => (edCats()[x] || {}).name || x).join(" & ");
+function phActsWords(n) {
+  const list = (l) => l.map(phActName).join(", ");
+  const base = !Array.isArray(n.allow) ? "every action" : !n.allow.length ? "none" : "only " + list(n.allow);
+  return base + ((n.deny || []).length ? (Array.isArray(n.allow) && n.allow.length ? "; never " : " except ") + list(n.deny) : "");
+}
+function phChipText(n, pp, cur) {        // catChip's words for the phase's own kinds
+  if (pp.kind === "prompt") return cur ? ((E.data.prompts || {})[cur] || {}).name || cur : n.type === "ph_while" ? "the usual turn prompt" : "…";
+  if (pp.kind === "phacts") return phActsWords(n);
+  if (pp.kind === "longtext") return cur ? `“${cur}”` : "nothing about it";
+  if (pp.kind === "groups") return (cur || []).length ? cur.map(phGroupName).join(", then ") : "no groups yet";
+  if (pp.kind === "first") return cur === "same" ? "the same as the phase before" : !cur || cur === "roll" ? "a roll-off" : phGroupName(cur);
+  if (pp.kind === "phaction") return cur ? ((E.data.actions || {})[cur] || {}).name || cur : "none";
+  return null;
+}
+function phFieldHtml(node, path, key, kind, lab) {  // renderField for the phase's own kinds
+  const v = node[key], d = `data-bp="${bp(path)}"`, sel = (opts) => `<div class="frow">${lab}<select data-bf="${key}" ${d}>${opts.map(([val, txt]) => `<option value="${edEsc(val)}" ${String(v ?? "") === String(val) ? "selected" : ""}>${edEsc(txt)}</option>`).join("")}</select></div>`;
+  if (kind === "prompt") return sel([["", node.type === "ph_while" ? "the usual turn prompt" : "(pick a prompt)"], ...Object.entries(E.data.prompts || {}).map(([k, x]) => [k, (x || {}).name || k])]);
+  if (kind === "longtext") return `<div class="frow col">${lab}<textarea data-bf="${key}" ${d} rows="5" style="width:100%;min-width:340px">${edEsc(v ?? "")}</textarea></div>`;
+  if (kind === "phaction") return sel([["", "none"], ...Object.entries(E.data.actions || {}).map(([k, x]) => [k, (x || {}).name || k])]);
+  if (kind === "first") return sel([["roll", "a roll-off"], ["same", "the same as the phase before"], ...(node.sides || []).filter(g => !Array.isArray(g)).map(g => [g, phGroupName(g)])]);
+  if (kind === "groups") {
+    const gs = Array.isArray(v) ? v : [], left = Object.entries(edCats()).filter(([id]) => !gs.flat().includes(id));
+    return `<div class="frow col">${lab}<div class="ph-groups">${gs.map((g, gi) => `<span class="ph-g">${gi + 1}. ${edEsc(phGroupName(g))}
+      <button ${d} data-phg="up" data-phk="${key}" data-gi="${gi}" title="Earlier" aria-label="Move earlier" ${gi ? "" : "disabled"}>↑</button><button ${d} data-phg="del" data-phk="${key}" data-gi="${gi}" title="Remove" aria-label="Remove">✕</button></span>`).join("")}</div>
+      ${left.length ? `<select ${d} data-phgadd="${key}" aria-label="Add a group"><option value="">+ a group…</option>${left.map(([id, g]) => `<option value="${edEsc(id)}">${edEsc((g || {}).name || id)}</option>`).join("")}</select>` : ""}
+      ${Object.keys(edCats()).length ? "" : `<span class="bad">This ruleset has no groups yet (add them at the table).</span>`}</div>`;
+  }
+  if (kind === "phacts") {
+    const acts = E.data.actions || {}, bi = CAT.phase_builtins || {};
+    const tags = [...new Set(Object.values(acts).flatMap(x => (x && x.tags) || []).map(t => "#" + String(t).toLowerCase()))];
+    const opts = [...Object.entries(acts).filter(([, x]) => !(x || {}).automatic).map(([id, x]) => [(x || {}).name || id, id]), ...tags.map(t => [t, "every action with this tag"]),
+      ...Object.entries(bi).filter(([id]) => !["just_talk", "comment"].includes(id)).map(([id, l]) => [l.split(":")[0], l])];
+    const one = (w, label, empty) => { const cur = node[w], none = w === "allow" && Array.isArray(cur) && !cur.length;
+      return `<div class="frow col"><span class="flabel">${label}</span><div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+        ${none ? `<span class="actchip">no actions at all <button class="x" ${d} data-pharm="allow" data-v="" title="Remove" aria-label="Remove">✕</button></span>`
+          : (cur || []).map(x => `<span class="actchip">${edEsc(phActName(x))} <button class="x" ${d} data-pharm="${w}" data-v="${edEsc(x)}" title="Remove" aria-label="Remove ${edEsc(phActName(x))}">✕</button></span>`).join("") || `<span class="hint" style="margin:0">${empty}</span>`}
+        <input ${d} data-phaadd="${w}" list="dl-pha-${w}" placeholder="+ an action, #tag…" style="width:190px" aria-label="Add"></div></div>
+        <datalist id="dl-pha-${w}">${opts.concat(w === "allow" ? [["nothing", "no actions at all"]] : []).map(([val, l]) => `<option value="${edEsc(val)}">${edEsc(l)}</option>`).join("")}</datalist>`; };
+    return one("allow", "Only these (empty: every action)", "every action") + one("deny", "Never these", "none");
+  }
+  return null;
+}
+const PH_MOMENT_HELP = { turn_start: "with whoever's turn it is as the actor", turn_end: "with whoever's turn it is as the actor" };
+function phRenderStep(n, path, root, inList) {
+  const tools = (del, up) => `<span class="stools">${up ? `<button class="x" data-bup="${bp(path)}" title="Move up" aria-label="Move up">↑</button><button class="x" data-bdown="${bp(path)}" title="Move down" aria-label="Move down">↓</button>` : ""}${del ? `<button class="x" data-bdel="${bp(path)}" title="Remove" aria-label="Remove">✕</button>` : ""}</span>`;
+  const nest = (kids, add) => `<div class="nest"><div class="steps">${kids}${add}</div></div>`;
+  const e = catEntry(n.type);
+  if (n.type === "ph_while") return `<div class="sline" data-sp="${bp(path)}"><span class="stext"><strong>While it lasts:</strong> ${catText(n, path, root, e.sentence)}</span></div>`;
+  if (n.type === "ph_turns") {
+    const kids = (n.steps || []).map((s, i) => phRenderStep(s, [...path, "steps", i], root, true)).join("");
+    const have = (t) => (n.steps || []).some(s => s.type === t);
+    const adds = n.kind === "sides" ? [["ph_stage", "a stage (some act before the others)"], ...(have("ph_decides") ? [] : [["ph_decides", "someone decides who goes"]]), ...(have("ph_pick") ? [] : [["ph_pick", "who is offered first"]])] : [];
+    return `<div class="sline ifline" data-sp="${bp(path)}"><span class="stext"><strong>Turns:</strong> ${catText(n, path, root, e.sentence)}</span></div>
+      ${kids || adds.length ? nest(kids, adds.length ? `<select class="addsel" data-phadd="${bp([...path, "steps"])}" aria-label="Add to the turns"><option value="">+ add…</option>${adds.map(([v, l]) => `<option value="${v}">${edEsc(l)}</option>`).join("")}</select>` : "") : ""}`;
+  }
+  if (n.type === "ph_stage" || n.type === "ph_decides" || n.type === "ph_pick")
+    return `<div class="sline" data-sp="${bp(path)}"><span class="stext">${catText(n, path, root, e.sentence)}</span>${tools(true, n.type === "ph_stage")}</div>`;
+  if (n.type === "ph_moment" || n.type === "ph_prompt") {
+    const label = n.type === "ph_prompt" ? "Each turn's prompt adds" : ((CAT.phase_events || {})[n.ev] || n.ev).replace(/^./, c => c.toUpperCase());
+    const sub = n.type === "ph_prompt" ? "worked out for whoever's turn it is; each “Say” is a line added to what the GM says" : PH_MOMENT_HELP[n.ev] || "";
+    return `<div class="sline ifline" data-sp="${bp(path)}"><span class="stext"><strong>${edEsc(label)}:</strong>${sub ? ` <span class="soft">(${edEsc(sub)})</span>` : ""}</span>${tools(true, false)}</div>
+      ${nest((n.steps || []).map((s, i) => renderStep(s, [...path, "steps", i], root, true)).join(""), `<button class="addstep" data-addto="${bp([...path, "steps"])}">+ add a step</button>`)}`;
+  }
+  return "";
+}
+function phRenderAll(root) {
+  const L = root.steps || [], have = new Set(L.filter(s => s.type === "ph_moment").map(s => s.ev));
+  const adds = [...PH_MOMENTS.filter(k => !have.has(k)).map(k => [k, ((CAT.phase_events || {})[k] || k).replace(/^./, c => c.toUpperCase())]), ...(L.some(s => s.type === "ph_prompt") ? [] : [["prompt", "Each turn's prompt adds…"]])];
+  return `<div class="steps">${L.map((s, i) => phRenderStep(s, ["steps", i], root, true)).join("")}
+    ${adds.length ? `<select class="addsel" data-phadd="${bp(["steps"])}" aria-label="Add a moment"><option value="">+ add…</option>${adds.map(([v, l]) => `<option value="${v}">${edEsc(l)}</option>`).join("")}</select>` : ""}</div>`;
+}
+$("ed-body").addEventListener("change", (e) => {   // the phase block's own adds and lists
+  const t = e.target, ds = t.dataset || {}; if (E.section !== "phases" || !E.phEv || E.phEv.ev !== "all") return;
+  const h = holder();
+  if (ds.phadd !== undefined) {
+    if (!t.value) return; e.stopImmediatePropagation();
+    const list = getAt(h.root, pathOf(t, "data-phadd")), v = t.value;
+    if (v === "ph_stage") list.splice(list.filter(s => s.type === "ph_stage").length, 0, { type: "ph_stage", name: "", through: "" });
+    else if (v === "ph_decides") list.push({ type: "ph_decides", decider: 1, prompt: "", actions: "false" });
+    else if (v === "ph_pick") list.push({ type: "ph_pick", pick: 1 });
+    else if (v === "prompt") list.push({ type: "ph_prompt", steps: [] });
+    else { const at = list.findIndex(s => s.type === "ph_prompt" || (s.type === "ph_moment" && PH_MOMENTS.indexOf(s.ev) > PH_MOMENTS.indexOf(v))); list.splice(at < 0 ? list.length : at, 0, { type: "ph_moment", ev: v, steps: [] }); }
+    edChanged(); rerenderBlocks(); return;
+  }
+  if (ds.phgadd) { e.stopImmediatePropagation(); if (!t.value) return; const n = getAt(h.root, pathOf(t)); n[ds.phgadd] = [...(n[ds.phgadd] || []), t.value]; edChanged(); rerenderBlocks(); return; }
+  if (ds.phaadd) {
+    e.stopImmediatePropagation(); const x = phActFind(t.value), n = getAt(h.root, pathOf(t)); if (x === null) { t.value = ""; return; }
+    if (x === "") n.allow = []; else n[ds.phaadd] = [...new Set([...(Array.isArray(n[ds.phaadd]) ? n[ds.phaadd] : []), x])];
+    edChanged(); rerenderBlocks(); return;
+  }
+}, true);
+$("ed-body").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-phg],[data-pharm]"); if (!b || E.section !== "phases" || !E.phEv || E.phEv.ev !== "all") return;
+  e.stopImmediatePropagation(); const n = getAt(holder().root, pathOf(b));
+  if (b.dataset.phg) { const g = n[b.dataset.phk], gi = +b.dataset.gi; if (b.dataset.phg === "del") g.splice(gi, 1); else if (gi) [g[gi - 1], g[gi]] = [g[gi], g[gi - 1]]; }
+  else { const w = b.dataset.pharm, v = b.dataset.v; if (w === "allow" && v === "" ) n.allow = undefined; else n[w] = (n[w] || []).filter(x => x !== v); if (w === "allow" && Array.isArray(n.allow) && !n.allow.length && v !== "") n.allow = undefined; }
+  edChanged(); rerenderBlocks();
+}, true);
 // ---- modifiers: one typed list per card (modifiers.py). Old files' separate keys are read the same way. ----
 const MOD_LEGACY = ["prompt", "group", "show_on_card", "in_log"];
 function modList(e) {
@@ -5644,9 +5901,11 @@ function catChip(n, path, root, k, shown) {
   const cur = v ?? pp.default;
   let text;
   if (pp.show === "who" || pp.kind === "who") text = who(cur);
+  else if (pp.kind === "phase") text = catSet(cur) ? (((E.data.phases || {})[cur] || {}).name || cur) : "…";
   else if (pp.show === "spaces") text = String(cur || "…").replace(/_/g, " ");
   else if (pp.show === "value") text = catSet(cur) ? cur : "…";
   else if (pp.choices) { const o = pp.choices.find(([val]) => String(val) === String(cur)); text = o ? o[1] : catSet(cur) ? cur : "…"; }
+  else if (phChipText(n, pp, cur) !== null) text = phChipText(n, pp, cur);
   else text = catSet(cur) ? cur : "…";
   return fchip(n, path, k, text, cls);
 }
@@ -5735,6 +5994,7 @@ function renderStmtSlot(v, path, label) {
 function renderField(node, path, [key, kind, label, opts]) {
   const p = [...path, key], v = node[key];
   const lab = label ? `<span class="flabel">${edEsc(label)}</span>` : "";
+  const phf = ["prompt", "phacts", "groups", "first", "phaction", "longtext"].includes(kind) ? phFieldHtml(node, path, key, kind, lab) : null; if (phf) return phf;
   if (kind === "value" || kind === "value?") return `<div class="frow">${lab}${renderValue(v, p, kind === "value?")}</div>`;
   if (kind === "lit?") return `<div class="frow">${lab}<input class="lit" data-bf="${key}" data-bp="${bp(path)}" value="${edEsc(v ?? "")}"></div>`;
   if (kind === "stmt") return `<div class="frow stmtrow">${lab}${renderStmtSlot(v, p, label)}</div>`;
@@ -5794,6 +6054,11 @@ function renderField(node, path, [key, kind, label, opts]) {
     return (fd.inputs || []).map(i => `<div class="frow"><span class="flabel">${edEsc(i)}</span>${renderValue((node.args || {})[i], [...path, "args", i])}</div>`).join("")
       || `<p class="hint" style="margin:4px 0 0">This formula has no inputs.</p>`;
   }
+  if (kind === "phase") {
+    if (isNode(v)) return `<div class="frow">${lab}<span class="hint" style="margin:0">a calculation (edit it in Raw JSON)</span></div>`;
+    const ph = E.data.phases || {}, names = Object.keys(ph);
+    return `<div class="frow">${lab}<select data-bf="${key}" data-bp="${bp(path)}"><option value="" ${!v ? "selected" : ""}>no phase</option>${v && !names.includes(v) ? `<option selected>${edEsc(v)}</option>` : ""}${names.map(n => `<option value="${edEsc(n)}" ${n === v ? "selected" : ""}>${edEsc((ph[n] || {}).name || n)}</option>`).join("")}</select></div>`;
+  }
   if (kind === "table") {
     const names = Object.keys(E.data.tables || {});
     return `<div class="frow">${lab}<select data-bf="${key}" data-bp="${bp(path)}">${names.map(n => `<option ${n === v ? "selected" : ""}>${edEsc(n)}</option>`).join("") || `<option value="">(no tables yet)</option>`}</select></div>`;
@@ -5848,6 +6113,11 @@ const holder = () => {
   }
   if (E.phEv && E.section === "phases" && phAll()[E.phEv.pid]) {   // a phase's steps: one of its moments, or its turn block
     const { pid, ev } = E.phEv, ph = phAll()[pid];
+    if (ev === "all") return { get root() { return phTree(pid); }, set root(v) { phTree(pid); E.phTrees[pid].tree = v; } };
+    if (ev.startsWith("tp:") || ev.startsWith("tps:")) {          // a value of the phase: a turn setting, or a stage's condition
+      const o = ev.startsWith("tp:") ? (ph.turns = ph.turns || { type: "free" }) : ((ph.turns || {}).stages || [])[+ev.slice(4)] || {}, k = ev.startsWith("tp:") ? ev.slice(3) : "if";
+      return { get root() { return o[k]; }, set root(v) { if (v == null) delete o[k]; else o[k] = v; } };
+    }
     const get = () => ev === "block" ? (Array.isArray(ph.block) ? ph.block : (ph.block = [])) : ((ph.events = ph.events || {})[ev] = Array.isArray(ph.events[ev]) ? ph.events[ev] : []);
     const put = (l) => { if (ev === "block") ph.block = l; else (ph.events = ph.events || {})[ev] = l; };
     return { get root() { return { type: "sequence", steps: get() }; }, set root(v) { put(!v ? [] : v.type === "sequence" ? v.steps : [v]); } };
@@ -5868,6 +6138,7 @@ const pathOf = (el, attr) => JSON.parse(el.getAttribute(attr || "data-bp"));
 
 $("ed-body").addEventListener("input", (e) => {
   const t = e.target;
+  if (t.dataset.vsearch) { vsearchFill(t); return; }
   if (t.dataset.addsearch) {      // "+ add a step": filter as you type
     const q = t.value.trim().toLowerCase(), menu = t.parentElement.querySelector(".popmenu");
     menu.querySelectorAll("[data-addkind]").forEach(b => { b.hidden = !!q && !q.split(/\s+/).every(w => b.dataset.find.includes(w)); });
@@ -5918,6 +6189,25 @@ $("ed-body").addEventListener("click", (e) => {
     if (j < 0 || j >= list.length) return;
     [list[i], list[j]] = [list[j], list[i]];
   } else if (b.dataset.bpush) { getAt(h.root, pathOf(b, "data-bpush")).push(0); }
+  else if (b.dataset.vpick || b.dataset.vuse) {   // from the blank's search: a kind, or the sentence as read
+    const p = pathOf(b); if (b.dataset.vuse) { if (E.nlSpec === undefined) return; setAt(h, p, JSON.parse(JSON.stringify(E.nlSpec))); closePop(); }
+    else setAt(h, p, b.dataset.vpick === "lit" ? 0 : bDefault(b.dataset.vpick));
+    edChanged(); rerenderBlocks(); if (b.dataset.vpick) refreshPop(); return;
+  }
+  else if (b.dataset.bcmp) {           // "is more than…": the value becomes the left side of a comparison
+    const p = pathOf(b); setAt(h, p, { type: "condition", op: b.dataset.bcmp, left: getAt(h.root, p) ?? 0, right: 0 });
+    closePop(); edChanged(); rerenderBlocks();
+    const np = [...p, "right"], a = document.querySelector(`[data-cp='${JSON.stringify(np).replace(/'/g, "\\'")}']`); if (a) openPop(a, { path: np });
+    return;
+  }
+  else if (b.dataset.bwrap) {          // "+ and…" / "+ or…": the condition becomes one part of a longer one, a new blank after it
+    const p = pathOf(b), op = b.dataset.bwrap, v = getAt(h.root, p); let np;
+    if (isNode(v) && v.type === "logic" && (v.op || "and") === op && Array.isArray(v.args)) { v.args.push(null); np = [...p, "args", v.args.length - 1]; }
+    else { setAt(h, p, { type: "logic", op, args: [v ?? null, null] }); np = [...p, "args", 1]; }
+    closePop(); edChanged(); rerenderBlocks();
+    const a = document.querySelector(`[data-cp='${JSON.stringify(np).replace(/'/g, "\\'")}']`); if (a) openPop(a, { path: np });
+    return;
+  }
   else if (b.dataset.bset) { setAt(h, pathOf(b, "data-bset"), 0); }
   else if (b.id === "resolve-mode") { E.resolveJson = !E.resolveJson; edRenderBody(); return; }
   else if (b.dataset.btab) { E.btab = b.dataset.btab; edRenderBody(); return; }
@@ -6127,6 +6417,7 @@ function renderSteps(node, path, root) {     // a slot holding steps: a sequence
 }
 function renderStep(n, path, root, inList) {
   if (!isNode(n)) return "";
+  if (String(n.type).startsWith("ph_")) return phRenderStep(n, path, root, inList);
   if (n.type === "sequence") return renderSteps(n, path, root);
   if (n.type === "repeat") {
     return `<div class="sline ifline" data-sp="${bp(path)}"><span class="stext"><strong>Repeat</strong> until ${vchip([...path, "until"], root)} <span class="soft">(at most ${n.max !== undefined ? vchip([...path, "max"], root) : 20} times)</span>:</span>${stepTools(path, inList)}</div>
@@ -6150,13 +6441,17 @@ function renderStep(n, path, root, inList) {
 
 function renderSentences() {
   const root = holder().root;
+  if (E.section === "phases" && E.phEv && E.phEv.ev === "all") return bSuggestions() + `<div class="sentences">${phRenderAll(root)}</div>`;
   const goalPart = E.goalEdit && E.section === "aims" ? E.goalEdit.part : "";
-  const valueMode = E.section === "formula" || (E.section === "action" && ["requires", "weight", "tweight"].includes(E.btab)) || ["candidates", "offer_if", "warned"].includes(goalPart);
+  const phVal = E.section === "phases" && E.phEv && /^tps?:/.test(E.phEv.ev);
+  const valueMode = phVal || E.section === "formula" || (E.section === "action" && ["requires", "weight", "tweight"].includes(E.btab)) || ["candidates", "offer_if", "warned"].includes(goalPart);
   // a formula with several steps (what it works out is its last line)
   const steps = E.section === "formula" && isNode(root) && (STMT_TYPES.filter(t => !["dice_roll", "dice_pool", "ask_dm", "if", "formula"].includes(t)).includes(root.type) || (root.type === "if" && JSON.stringify(root).match(/"type":"(sequence|modify|log|set_var|walk|flee)"/)));
   if (valueMode && !steps) {
-    const lead = goalPart === "warned" ? "Warned when" : goalPart === "candidates" ? "It can be about" : goalPart === "offer_if" ? "Offered when" : E.section === "formula" ? "The result is" : E.btab === "weight" ? "Weight" : E.btab === "tweight" ? "Target weight" : "Available when";
-    return bSuggestions() + `<div class="sentences"><div class="sline root"><span class="stext">${lead} ${vchip([], root)}</span></div></div>`;
+    const lead = phVal ? phValLead() : goalPart === "warned" ? "Warned when" : goalPart === "candidates" ? "It can be about" : goalPart === "offer_if" ? "Offered when" : E.section === "formula" ? "The result is" : E.btab === "weight" ? "Weight" : E.btab === "tweight" ? "Target weight" : "Available when";
+    const cond = !(E.section === "formula" || (E.section === "action" && ["weight", "tweight"].includes(E.btab)) || goalPart === "candidates" || (phVal && E.phEv.ev.startsWith("tp:"))) && isNode(root);
+    const more = cond ? ` <button class="addstep soft" data-bwrap="and" data-bp="[]" title="Both this and another condition">+ and…</button><button class="addstep soft" data-bwrap="or" data-bp="[]" title="This or another condition">+ or…</button>` : "";
+    return bSuggestions() + `<div class="sentences"><div class="sline root"><span class="stext">${lead} ${vchip([], root)}</span>${more}</div></div>`;
   }
   return bSuggestions() + `<div class="sentences">${renderSteps(root, [], root)}</div>`;
 }
@@ -6189,10 +6484,86 @@ function refreshPop() {
 function kindOptions(cur, kinds, names) {
   return kinds.map(k => `<option value="${k}" ${k === cur ? "selected" : ""}>${sx(names[k] || (BLOCKS[k] || {}).label || k)}</option>`).join("");
 }
+// ---------- Typing in a blank: search the kinds, or a sentence read as a condition ----------
+const KIND_WORDS = {
+  condition: "compare comparison greater more less fewer than at least most equal equals is not above below over under bigger smaller > < = >= <=",
+  has: "has have having trait condition item equipped wearing carrying card",
+  get: "actor actor's target target's stat stats sheet value of 's models",
+  logic: "and or not both either neither",
+  dice_roll: "roll dice die d4 d6 d8 d10 d12 d20 d100",
+  if: "if otherwise else when",
+  formula: "formula calculation",
+  lit: "number word text",
+  tagged: "tag tagged", target_is: "aimed target who foe friend", can: "could can able",
+};
+function kindMatches(q) {
+  const words = q.toLowerCase().replace(/'s\b/g, "").split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const kinds = ["lit", ...VALUE_TYPES];
+  const hit = (h, w) => { const x = w.replace(/[^a-z0-9<>=]/g, ""); return !!x && new RegExp(`(^|[^a-z])${x.replace(/[<>=]/g, "\\$&")}`).test(h); };
+  const near = (k) => `${k} ${KIND_NAMES[k] || ""} ${(BLOCKS[k] || {}).label || ""} ${KIND_WORDS[k] || ""}`.toLowerCase();
+  let out = kinds.map(k => [k, words.filter(w => hit(near(k), w)).length]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  if (!out.length) out = kinds.filter(k => words.every(w => hit(((BLOCKS[k] || {}).help || "").toLowerCase(), w))).map(k => [k, 1]);
+  return out.slice(0, 4).map(([k]) => k);
+}
+function nlToExpr(text) {            // a plain-words condition → the editor's expression syntax (formulas as written still work)
+  const D = E.data || {}, names = { trait: Object.keys(D.traits || {}), condition: Object.keys(D.conditions || {}), item: Object.keys(D.items || {}) };
+  const kindOf = (n) => names.condition.includes(n) ? "condition" : names.trait.includes(n) ? "trait" : names.item.includes(n) ? "item" : "condition";
+  const who = "(the actor|actor|the target|target|i|you|me)";
+  const W = (w) => /target/.test(w) ? "target" : "actor";
+  const fields = Object.keys((D.sheet || {}).fields || {}), card = (n) => [...names.condition, ...names.trait, ...names.item].includes(n);
+  let s = " " + String(text).trim().replace(/[’`]/g, "'").replace(/\s+/g, " ") + " ";
+  s = s.replace(new RegExp(` ${who} (?:does not|doesn't|do not|don't) (?:have|has) (?:the |a |an )?(?:(trait|condition|item|equipped) )?([\\w-]+)`, "gi"), (m, w, k, n) => ` not has("${W(w.toLowerCase())}", "${(k || kindOf(n)).toLowerCase()}", "${n}")`);
+  s = s.replace(new RegExp(` ${who} is (not |isn't )?([a-z][\\w-]*)(?= |$)`, "gi"), (m, w, no, n) => card(n) || !fields.includes(n) && !/^(more|less|greater|fewer|at|above|below|over|under|equal|bigger|smaller|the|a|an)$/i.test(n) ? ` ${no ? "not " : ""}has("${W(w.toLowerCase())}", "${kindOf(n)}", "${n}")` : m);
+  s = s.replace(new RegExp(` ${who} (?:has|have|is) (?:the |a |an )?(trait|condition|item|equipped) ([\\w-]+)`, "gi"), (m, w, k, n) => ` has("${W(w.toLowerCase())}", "${k.toLowerCase()}", "${n}")`);
+  s = s.replace(new RegExp(` ${who} (?:has|have) (?:the |a |an )?([\\w-]+)`, "gi"), (m, w, n) => ` has("${W(w.toLowerCase())}", "${kindOf(n)}", "${n}")`);
+  s = s.replace(new RegExp(` ${who}'s ([\\w.]+)`, "gi"), (m, w, st) => ` ${W(w.toLowerCase())}.${st}`);
+  s = s.replace(/ (?:the )?([\w.]+) of (the actor|actor|the target|target) /gi, (m, st, w) => ` ${W(w.toLowerCase())}.${st} `);
+  const ops = [[/ (?:is )?(?:greater than or equal to|at least|no less than|>=) /gi, " >= "], [/ (?:is )?(?:less than or equal to|at most|no more than|<=) /gi, " <= "],
+    [/ (?:is )?(?:greater than|more than|bigger than|above|over|>) /gi, " > "], [/ (?:is )?(?:less than|fewer than|smaller than|below|under|<) /gi, " < "],
+    [/ (?:is not|isn't|does not equal|doesn't equal|!=) /gi, " != "], [/ (?:equals|is equal to|is|==|=) /gi, " == "]];
+  for (const [re, op] of ops) s = s.replace(re, op);
+  s = s.replace(/ (?:and also|but) /gi, " and ").replace(/ either /gi, " ");
+  s = s.replace(/(^|[^.\w"])([a-z_]\w*)(?=[^\w(.]|$)/gi, (m, pre, w) => fields.includes(w) ? `${pre}actor.${w}` : card(w) ? `${pre}has("actor", "${kindOf(w)}", "${w}")` : m);    // a bare stat or card: the actor's
+  return s.trim();
+}
+function nlRead(text) {             // {spec} or {error, at}: as written first, then as plain words
+  const ok = (v) => v !== undefined && (typeof v === "number" || (isNode(v) && v.type !== "var"));
+  const raw = condFromText(text, E.data.formulas || {}); if (!raw.error && ok(raw.spec) && /\W/.test(text.trim())) return { spec: raw.spec };
+  const ex = nlToExpr(text), r = condFromText(ex, E.data.formulas || {});
+  return r.error ? { error: r.error, expr: ex } : ok(r.spec) ? { spec: r.spec, expr: ex } : { error: "a single word", expr: ex };
+}
+function vsearchHtml(path) {
+  return `<div class="vsearch"><input class="addsearch" data-vsearch="1" data-bp="${bp(path)}" placeholder="Type to search, or write it: actor has trait snob and actor's models greater than 0" aria-label="Search or write the value" spellcheck="false">
+    <div class="vsres"></div></div>`;
+}
+document.addEventListener("keydown", (e) => {     // Enter in a blank's search: use the sentence, or the first kind found
+  const t = e.target; if (e.key !== "Enter" || !t.dataset || !t.dataset.vsearch) return;
+  e.preventDefault(); const b = t.parentElement.querySelector("[data-vuse],[data-vpick]"); if (b) b.click();
+});
+function vsearchFill(inp) {
+  const q = inp.value.trim(), box = inp.parentElement.querySelector(".vsres"), path = inp.dataset.bp;
+  if (!q) { box.innerHTML = ""; E.nlSpec = undefined; return; }
+  const ks = kindMatches(q), r = nlRead(q);
+  E.nlSpec = r.spec;
+  let read = "";
+  if (r.spec !== undefined) {
+    const tmp = document.createElement("div"); tmp.innerHTML = phrase(r.spec, [], r.spec);
+    read = `<div class="row" style="gap:8px;align-items:center;margin:4px 0"><span class="hint" style="margin:0">Reads as:</span><span>${sx(tmp.innerText)}</span><button class="btn tiny" data-vuse="1" data-bp="${edEsc(path)}">Use it</button></div>`;
+  } else if (q.split(/\s+/).length > 2) read = `<p class="hint" style="margin:4px 0">Not read as a whole yet (${sx(r.error || "")}).</p>`;
+  box.innerHTML = read + (ks.length && !(r.spec !== undefined && q.split(/\s+/).length > 2) ? `<div class="popopts">${ks.map(k => `<button class="btn tiny" data-vpick="${k}" data-bp="${edEsc(path)}" title="${sx((BLOCKS[k] || {}).help || "")}">${sx(KIND_NAMES[k] || (BLOCKS[k] || {}).label || k)}</button>`).join("")}</div>` : "");
+}
+function cmpWrapHtml(root, path) {     // a value where a condition is expected (an "and" part, an "if"): "is more than…" makes it one
+  const v = getAt(root, path), last = path[path.length - 1], up = getAt(root, path.slice(0, -2));
+  const where = (!path.length && E.section !== "formula") || last === "condition" || (path[path.length - 2] === "args" && isNode(up) && up.type === "logic");
+  if (!where || (isNode(v) && ["has", "condition", "logic", "can", "tagged", "target_is"].includes(v.type))) return "";
+  return `<div class="popopts"><span class="hint" style="margin:0">Compare it:</span>${[[">", "is more than…"], [">=", "is at least…"], ["<", "is less than…"], ["<=", "is at most…"], ["==", "equals…"], ["!=", "is not…"]].map(([op, l]) =>
+    `<button class="btn tiny" data-bcmp="${sx(op)}" data-bp="${bp(path)}">${l}</button>`).join("")}</div>`;
+}
 function popHtml(st) {
   const root = holder().root;
   if (st.addto) {     // the "add a step" menu
-    const inEvent = E.phEv && E.section === "phases" && E.phEv.ev !== "block";        // the phase's own steps: only in its events
+    const inEvent = E.phEv && E.section === "phases" && (E.phEv.ev === "all" ? (getAt(root, st.path.slice(0, 2)) || {}).type === "ph_moment" : E.phEv.ev !== "block" && !/^tps?:/.test(E.phEv.ev));        // the phase's own steps: only in its events
     const inReaction = !!(E.cardEv && E.section === E.cardEv.cat && String(E.cardEv.ev).startsWith("r:"));   // "Roll again", "Cancel the action": only in a reaction
     const groups = CAT.groups.map(g => [g, Object.keys(STEP_NAMES).filter(k => (catEntry(k) || {}).group === g && (inEvent || !(catEntry(k) || {}).phase_only) && (inReaction || !(catEntry(k) || {}).reaction_only))]).filter(([, ks]) => ks.length);
     return `<div class="pophead">Add a step</div><input class="addsearch" data-addsearch="1" placeholder="Search…" aria-label="Search the steps">
@@ -6206,7 +6577,7 @@ function popHtml(st) {
     if (f[0] === "equip") f = ["equip", "select", "then", [["true", "readies it"], ["false", "puts it in the bag"]]];
     const help = { path: "Which stat. Start with actor. or target. (e.g. target.hp); use {name} for a parameter.", label: "Shown on the roll card. {name} inserts a remembered value.", template: "Use {name} to insert a value.", text: "Use {name} to insert a value.", name: node.type === "set_var" ? "A short name to use this value later." : "" }[f[0]] || "";
     const isValue = (catEntry(node.type) || {}).use === "value";
-    return `<div class="pophead">${sx((def && def.label) || node.type)}</div>${renderField(node, st.path, [f[0], f[1], f[2] || "", f[3]])}${help ? `<p class="hint">${sx(help)}</p>` : ""}
+    return `<div class="pophead">${sx((def && def.label) || node.type)}</div>${renderField(node, st.path, [f[0], f[1], f[2] || "", f[3]])}${help ? `<p class="hint">${sx(help)}</p>` : ""}${cmpWrapHtml(root, st.path)}
       <div class="popfoot">${isValue || (node.type === "dice_roll" && st.path.length && (getAt(root, st.path.slice(0, -1)) || {}).type !== "sequence") ? `<button class="btn tiny" data-popnode="${bp(st.path)}">Change this whole part…</button>` : ""}<button class="btn tiny" data-popclose>Done</button></div>`;
   }
   if (st.step) {      // ⋯ on a step: change its kind, optional parts
@@ -6246,19 +6617,21 @@ function popHtml(st) {
       if (v[k] === undefined) body += `<button class="btn tiny" data-bset="${bp([...st.path, k])}">+ ${sx(fdef[2] || k)}</button>`;
     }
     if ((v.type === "math" || v.type === "logic") && v.op !== "abs" && v.op !== "not") body += `<button class="btn tiny" data-bpush="${bp([...st.path, "args"])}">+ another value</button>`;
+    if (v.type !== "math" && !(v.type === "logic" && v.op !== "not")) body += `<button class="btn tiny" data-bwrap="and" data-bp="${bp(st.path)}">+ and another condition</button><button class="btn tiny" data-bwrap="or" data-bp="${bp(st.path)}">+ or another condition</button>`;
     if (v.type === "dice_roll" && "count" in v && v.modifier === undefined) body += `<button class="btn tiny" data-bset="${bp([...st.path, "modifier"])}">+ add a bonus</button>`;
   }
   return `<div class="pophead">${st.path.length ? "This blank is" : (E.section === "formula" ? "The result is" : "Available when")}</div>
+    ${isNode(v) || v == null ? vsearchHtml(st.path) : ""}
     <select class="bt kindsel" data-vk="1" data-bp="${bp(st.path)}">${kindOptions(cur, ["lit", ...VALUE_TYPES], KIND_NAMES)}</select>
     ${isNode(v) && BLOCKS[v.type] ? `<p class="hint">${sx(BLOCKS[v.type].help)}</p>` : ""}
-    <div class="popbody">${body}</div>
+    <div class="popbody">${body}</div>${isNode(v) || v == null ? "" : vsearchHtml(st.path)}${cmpWrapHtml(root, st.path)}
     ${isNode(v) ? `<p class="hint">The underlined parts in the sentence are blanks too: click them.</p>` : ""}
     <div class="popfoot">${optional && st.path.length ? `<button class="btn tiny" data-bdel="${bp(st.path)}">Remove</button>` : ""}<button class="btn tiny" data-popclose>Done</button></div>`;
 }
 
 // ---- events ----
 $("ed-body").addEventListener("change", (e) => {
-  if (e.target.closest("#bpop") && e.target.tagName === "INPUT") rerenderBlocks();
+  if (e.target.closest("#bpop") && ["INPUT", "TEXTAREA"].includes(e.target.tagName) && !e.target.dataset.vsearch) rerenderBlocks();
 });
 $("ed-body").addEventListener("click", (e) => {
   if (!document.querySelector(".sentences")) return;
@@ -6304,7 +6677,7 @@ $("ed-body").addEventListener("keydown", (e) => {
   const chip = e.target.closest && e.target.closest(".bw[data-cp]");
   if (chip && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); chip.click(); }
   if (e.key === "Escape") closePop();
-  if (e.key === "Enter" && e.target.closest("#bpop") && e.target.tagName === "INPUT") { e.preventDefault(); closePop(); }
+  if (e.key === "Enter" && e.target.closest("#bpop") && e.target.tagName === "INPUT" && !e.target.dataset.vsearch) { e.preventDefault(); closePop(); }
 });
 
 // ===================== STATS IN THE RULES TEXT =====================

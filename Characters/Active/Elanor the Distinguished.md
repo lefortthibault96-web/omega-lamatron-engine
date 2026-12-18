@@ -5,7 +5,7 @@ profile: toady
 turnip28:
   category: blue
   models: 1
-  panic: 0
+  panic: 1
   move: 6
   attacks: 1
   inaccuracy: 5
@@ -18,7 +18,7 @@ turnip28:
   leash: 0
   weapon: ''
   commander: ''
-  conditions: []
+  conditions: [acted]
   traits: [officer, snob]
   follow: ''
   items:

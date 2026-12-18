@@ -42,7 +42,7 @@ KINDS = {
     "action": "one of the ruleset's actions", "tag": "an action tag",
     "field": "a stat on the sheet", "number": "a plain number", "how": "how a stat reads: words, a calculation, or hidden",
     "groups": "groups, in order (several together: one side)", "stages": "the stages of a round",
-    "prompt": "one of the ruleset's prompts", "promptpick": "every prompt, the usual turn prompt, or one of the ruleset's prompts", "first": "who starts: a roll-off, as before, or a group",
+    "prompt": "one of the ruleset's prompts", "phase": "one of the ruleset's phases, or a calculation that gives one", "promptpick": "every prompt, the usual turn prompt, or one of the ruleset's prompts", "first": "who starts: a roll-off, as before, or a group",
 }
 
 CATALOG = {'sequence': {'label': 'Do in order',
@@ -766,6 +766,26 @@ CATALOG = {'sequence': {'label': 'Do in order',
                 'params': [],
                 'default': {'type': 'checkpoint'},
                 'sentence': 'start a new checkpoint'},
+ 'set_rounds': {'label': 'Lasts … rounds',
+                'group': 'phase',
+                'use': 'step',
+                'phase_only': True,
+                'help': 'How many rounds the phase lasts: after that round it ends, and its next one starts. '
+                        'Any value: a number, a formula, an if. Usually in “When the phase starts”. Read it as '
+                        'phase.rounds and phase.last_round. Without one, the phase runs until you end it.',
+                'params': [{'name': 'value', 'kind': 'value', 'label': 'rounds', 'required': True}],
+                'default': {'type': 'set_rounds', 'value': 4},
+                'sentence': 'this phase lasts {value} rounds'},
+ 'next_phase': {'label': 'Then start a phase',
+                'group': 'phase',
+                'use': 'step',
+                'phase_only': True,
+                'help': 'Which phase starts when this one ends, however it ends (its last round, a side has lost, '
+                        'or you end it from the phase bar). Put it in “When the phase ends”; inside an If to choose. '
+                        'The last one run counts; empty: no phase.',
+                'params': [{'name': 'phase', 'kind': 'phase', 'label': 'the phase'}],
+                'default': {'type': 'next_phase', 'phase': ''},
+                'sentence': 'then start {phase}'},
  'declare_winner': {'label': 'Declare the winner',
                     'group': 'phase',
                     'use': 'step',

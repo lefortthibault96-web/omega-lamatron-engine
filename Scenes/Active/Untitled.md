@@ -463,3 +463,97 @@ Fucking Whelps : "Hey, what's up, losers? It's your boy Fucking Whelps here. Jus
 
 
 *King Henry The Magnificent picks King Henry The Magnificent.*
+
+
+🎲 King Henry The Magnificent — Give an order (Fire round shot at Fucking Whelps, Go along, right up to them) → Kaboom Stump Gun
+   📖 King Henry The Magnificent orders Kaboom Stump Gun: Fire round shot at Fucking Whelps
+
+
+King Henry The Magnificent : "Hear me, Kaboom Stump Gun! Discharge that infernal cannon at the Fucking Whelps forthwith! I shall march right up to you, that precision may be assured. Fire!"
+
+The Kaboom Stump Gun roars to life, a thunderous boom resounding through the battlefield. The round shot hurtles towards the Fucking Whelps with unerring aim. Meanwhile, King Henry The Magnificent strides purposefully towards the cannon, his royal bearing unwavering even amidst the chaos of war.
+
+
+🎲 Kaboom Stump Gun — Fire round shot → Fucking Whelps: blunder on 1 1d6 [1] = 1 · Kaboom Stump Gun shoots 3d6 ≥6 [2, 5, 3] = 0 → **0 to 0: nobody gives way**
+   📖 Kaboom Stump Gun blunders
+   📖 Kaboom Stump Gun fires on Fucking Whelps and misses
+   📖 Fucking Whelps can't shoot back: they only have close combat weapons
+   Blunder!
+   Kaboom Stump Gun: panic 1 → 2
+   Kaboom Stump Gun: +powder_smoke
+
+
+Kaboom Stump Gun : Kaboom groans, a pitiful whimper emanating from the barrel. The crew looks on, stunned by the blunder. "Damn you, Kaboom!" one crewman yells, pounding a fist on the cannon's side. "You'll make us all look fools!" The others mutter in agreement, shooting Kaboom resentful glares. In the haze of gunpowder, they fumble to reload the cannon, though morale has taken a severe hit. For now, the Kaboom Stump Gun lies dormant, its crew too humiliated to attempt another shot.
+
+
+*Redbeard The Bloodthirsty picks Redbeard The Bloodthirsty.*
+
+
+🎲 Redbeard The Bloodthirsty — Give an order (March: close in on Elanor the Distinguished, Go along, right up to them) → Headbutting Brutes
+   📖 Redbeard The Bloodthirsty orders Headbutting Brutes: March: close in on Elanor the Distinguished
+
+
+Redbeard The Bloodthirsty : I stride alongside my Headbutting Brutes as they march to close the distance with Elanor and her feeble Trampling Bastards. Their once-pristine uniforms now sullied by the mire, the sight of them approaching fills me with a perverse delight. I raise my voice, bellowing out a gruesome prophecy:
+
+"Behold, the Red Regiment's triumph! Witness Elanor's pathetic army crumble to dust beneath our feet. We shall trample her, and the very earth itself shall run red with their blood!" 
+
+As my brutes and I draw near, I revel in the carnage yet to come, eager to bathe in the viscera and scream in triumphant exultation as Elanor's forces are ground beneath our merciless boots. Today, we will carve our legends into history's flesh - and make the name of Redbeard known to all as a byword for unstoppable, unfathomable savagery.
+
+
+🎲 Headbutting Brutes — March (close in on Elanor the Distinguished): blunder on 1 1d6 [4] = 4 · march 2d6 [3, 3] = 6 → **Moves 11**
+   📖 Headbutting Brutes closes in on Elanor the Distinguished, followed by Redbeard The Bloodthirsty
+   Headbutting Brutes moves 11 squares: close in on Elanor the Distinguished
+   Redbeard The Bloodthirsty moves 7 squares toward Headbutting Brutes
+
+
+Headbutting Brutes : "Ugga, me smash! Redbeard say hit Elanor, so me hit Elanor." I barge forward, my spiked helmet leading the way as I plow into Elanor the Distinguished's line. Heads crack, bodies crumple, and crimson splatters the mire as my charge carves a bloody path to our foe. "Ugga! Elanor no more! Red Regiment victorious!" I declare triumphantly, raising my blood-stained helmet in a grotesque salute to our hard-won glory.
+
+
+*King Henry The Magnificent picks Elanor the Distinguished.*
+
+
+🎲 Elanor the Distinguished — Volley Fire → Chanting Fodder: Elanor the Distinguished shoots 1d6 ≥4 [1] = 0 · Chanting Fodder shoots 10d6 ≥6 [2, 5, 2, 5, 6, 3, 3, 5, 5, 6] = 2 · Elanor the Distinguished saves 2d6 ≥5 [6, 5] = 2 → **0 to 0: nobody gives way**
+   📖 Elanor the Distinguished and Chanting Fodder exchange fire, and both miss
+   📖 Neither side gives way
+   Elanor the Distinguished: panic 0 → 1
+   Chanting Fodder: +powder_smoke
+
+
+Elanor the Distinguished : "Squeal, squeal, we fire! Chanting Fodder, you must die!" I cackle with glee, waving my arms as I direct the volley at the hapless Chanting Fodder. The cannons belch forth their deadly load, but somehow, the enemy escapes unscathed. "Squeeeee! You cheated, you monsters! No matter, we'll stab you in the back, hehehe!" I gloat, already planning the intimate, messy assassinations to come. The Chanting Fodder return fire, but their aim is as futile as our own - they miss us, too. "Hah! All your shots go in the mud, you failures! You can't hurt us, Lady Elanor's army is too strong, too pretty!" I squeal in triumph, twirling around like a mad dervish.
+
+
+*Redbeard The Bloodthirsty picks Terminator.*
+
+
+🎲 Terminator — March (bring Chanting Fodder under your command): march 2d6 [6, 4] = 10 → **Moves 6**
+   📖 Terminator marches toward Chanting Fodder, bringing them under command
+   Terminator moves 6 squares: bring Chanting Fodder under your command
+
+
+Terminator : "I'm back, baby! Terminator's got command, Chanting Fodder, you better listen up! Now, let's hear those chants turn to cries, as we make our way to the Blue's precious objectives. It's gonna be a bloody good time, DUNDUN DUN DUNDUN!" 
+
+With that ominous promise, I march forward, shaking the ground with each heavy step, my massive frame and ominous presence a stark warning to any who might cross my path. The Chanting Fodder, now under my unyielding control, follows in my wake, their once-rebellious chants replaced by the ominous march of an enemy regiment. The ground trembles as we approach the waiting battlefield, eager to crush our foes beneath our iron-clad boots.
+
+
+🎲 Mister Peter the Gentleman — Give an order (Volley Fire at Chanting Fodder, Go along, right up to them) → Jester Chaff
+   📖 Mister Peter the Gentleman orders Jester Chaff: Volley Fire at Chanting Fodder
+
+
+Mister Peter the Gentleman : "Right away, sir! Jester Chaff, volley fire at the Chanting Fodder, on the count of three! One, two, three!" I call out the order, my voice carrying a nervous tremor. The Jester Chaff soldiers take aim, their rifles poised to unleash a hail of gunfire. I take a cautious step forward, my hands clasped behind my back, and wait to see if our aim is true.
+
+
+🎲 Jester Chaff — Volley Fire → Chanting Fodder: blunder on 1 1d6 [1] = 1 · Jester Chaff shoots 4d6 ≥5 [5, 6, 1, 3] = 2 · Chanting Fodder saves 2d6 ≥6 [1, 1] = 0 · fearless 1d6 [4] = 4 → **2 to 0: Chanting Fodder loses**
+   📖 Jester Chaff blunders
+   📖 Jester Chaff fires on Chanting Fodder
+   📖 Chanting Fodder can't shoot back: they have already fired this round
+   📖 Chanting Fodder loses 2 men, 8 left
+   📖 Chanting Fodder has the worst of it
+   Blunder!
+   Chanting Fodder: 2 wound(s), 2 down, 8 left
+   Jester Chaff: panic 1 → 2
+   Chanting Fodder: panic 2 → 3
+   Jester Chaff: +powder_smoke
+   Chanting Fodder: models 10 → 8
+
+
+Jester Chaff : "Oh, ho ho! Jester Chaff just had a little mishap, haha! We fired at the Chanting Fodder, but, oh dear, seems we missed more than we hit, and they're still standing! Uh oh, two of ours fell, but eight brave ones remain. Hehe, well, it's all in good fun, right? Time to duck and cover till the smoke clears, then try our luck again, wink wink!"

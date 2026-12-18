@@ -5,7 +5,7 @@ profile: chaff
 turnip28:
   category: blue
   models: 4
-  panic: 1
+  panic: 2
   move: 6
   attacks: 1
   inaccuracy: 5
@@ -18,7 +18,7 @@ turnip28:
   leash: 3
   weapon: ''
   commander: Mister Peter the Gentleman
-  conditions: []
+  conditions: [powder_smoke, acted]
   traits: [coherency, follower, sharpshooters, vanguard, skirmish]
   follow: ''
   items:

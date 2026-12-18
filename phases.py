@@ -321,6 +321,19 @@ def validate(data) -> list[str]:
             problems.append(f"{where}: rounds must be a whole number (1 or more) or null")
         if d.get("next") is not None and d.get("next") not in raw:
             problems.append(f"{where}: next phase {d.get('next')} doesn't exist")
+
+        def nexts(n):
+            if isinstance(n, dict):
+                if n.get("type") == "next_phase" and isinstance(n.get("phase"), str) and n["phase"] and "{" not in n["phase"]:
+                    yield n["phase"]
+                for v in n.values():
+                    yield from nexts(v)
+            elif isinstance(n, list):
+                for v in n:
+                    yield from nexts(v)
+        names = {str((x or {}).get("name") or "").lower() for x in raw.values() if isinstance(x, dict)}
+        problems += [f"{where}: then start: no phase {x!r}" for x in nexts(d.get("events"))
+                     if x not in raw and x.lower() not in names]
         acts = d.get("actions")
         if acts is not None:
             if not isinstance(acts, dict):
@@ -595,7 +608,7 @@ class PhaseMixin:
             return None
         self._phase_valuing = True
         try:
-            rnd, rounds = st.get("round", 1), d["rounds"]
+            rnd, rounds = st.get("round", 1), self._rounds(d, st)
             turn = turns = 0
             if d["order"] == "alternate":
                 from rules_engine import value_of
@@ -1073,7 +1086,8 @@ class PhaseMixin:
         self._run_hooks(d, st, "phase_end")
         if d["checkpoint"] and not marked:   # ("round": the last one ends with the phase)
             self.mark_checkpoint()
-        nxt = self.phase_defs().get(d["next"]) if go_next and d["next"] else None
+        nid = self._next_of(d, st)
+        nxt = self.phase_defs().get(nid) if go_next and nid else None
         self.save_phase(None)
         console.print(f"[cyan]{escape(d['name'])} ends.[/cyan]")
         if st.get("prev_mode") and d["mode"] and self.current_submode == d["mode"]:
@@ -1100,7 +1114,8 @@ class PhaseMixin:
         if self._run_hooks(d, st, "round_end"):
             return
         self.card_events("round_end")
-        last = d["rounds"] and st["round"] >= d["rounds"]
+        rounds = self._rounds(d, st)
+        last = rounds and st["round"] >= rounds
         if d["checkpoint"] == "round" or (d["checkpoint"] and last):
             self.mark_checkpoint()
         if last:
@@ -1108,7 +1123,7 @@ class PhaseMixin:
             self._phase_end(d, st, marked=True)
             return
         st["round"] += 1
-        self.agent.append_to_active_scene(f"*— {d['name']}, round {st['round']}" + (f" of {d['rounds']}" if d["rounds"] else "") + " —*")
+        self.agent.append_to_active_scene(f"*— {d['name']}, round {st['round']}" + (f" of {rounds}" if rounds else "") + " —*")
         console.print(f"[cyan]{escape(d['name'])}: round {st['round']}[/cyan]")
         self._round_begin(d, st)
 
@@ -1264,9 +1279,45 @@ class PhaseMixin:
             self._hook_place = saved
         return False
 
+    def _rounds(self, d, st) -> int | None:
+        """How many rounds the phase lasts: what its "lasts N rounds" step said, else its old "rounds", else None."""
+        r = st.get("rounds") if st and "rounds" in st else d["rounds"]
+        return r if isinstance(r, int) and not isinstance(r, bool) and r > 0 else None
+
+    def _next_of(self, d, st) -> str | None:
+        """The phase that starts when this one ends: its "then start" step's, else its old "next"."""
+        return (st.get("next") or None) if st and "next" in st else d["next"]
+
+    def _next_hint(self, d, st) -> str | None:
+        """The next phase as far as it's known now (for the phase bar): set already, the old "next", or
+        a plain "then start" among the phase's end steps."""
+        if st and st.get("next"):
+            return st["next"]
+        if d["next"]:
+            return d["next"]
+        return next((s["phase"] for s in d["events"].get("phase_end") or []
+                     if isinstance(s, dict) and s.get("type") == "next_phase" and isinstance(s.get("phase"), str)), None)
+
     def _phase_step(self, d, st, e) -> bool:
         """One of the phase's own steps (rules_engine.PHASE_STEPS). True: it ended the phase."""
         t = e["step"]
+        if t == "set_rounds":
+            try:
+                n = int(e["value"]) if e["value"] not in (None, "", False) else None
+            except (TypeError, ValueError):
+                raise PhaseError(f"lasts … rounds: not a number ({e['value']!r})")
+            st["rounds"] = n if n and n > 0 else None
+            self.save_phase(st)
+            return False
+        if t == "next_phase":
+            defs, p = self.phase_defs(), e.get("phase") or ""
+            pid = p if p in defs or not p else next((k for k, x in defs.items() if x["name"].lower() == p.lower()), None)
+            if p and pid is None:
+                raise PhaseError(f"then start: no phase {p!r}")
+            st["next"] = pid or ""
+            if not st.get("ending"):
+                self.save_phase(st)
+            return False
         if t == "write" and e.get("text"):
             self.agent.append_to_active_scene(f"*{e['text']}*")
             console.print(f"[cyan]{escape(e['text'])}[/cyan]")
@@ -1517,7 +1568,8 @@ class PhaseMixin:
         d, st = self.phase_now()
         if not d:
             return ""
-        bits = [f"Phase: {d['name']}, round {st.get('round', 1)}" + (f" of {d['rounds']}" if d["rounds"] else "")]
+        rounds = self._rounds(d, st)
+        bits = [f"Phase: {d['name']}, round {st.get('round', 1)}" + (f" of {rounds}" if rounds else "")]
         order = st.get("order") or []
         if order:
             cur = self._phase_current_name(st)
@@ -1543,8 +1595,8 @@ class PhaseMixin:
             order = st.get("order") or []
             idx = st.get("index", 0)
             out["current"] = {
-                "id": d["id"], "name": d["name"], "round": st.get("round", 1), "rounds": d["rounds"],
-                "order_kind": d["order"], "next": (defs.get(d["next"]) or {}).get("name") if d["next"] else None,
+                "id": d["id"], "name": d["name"], "round": st.get("round", 1), "rounds": self._rounds(d, st),
+                "order_kind": d["order"], "next": (defs.get(self._next_hint(d, st)) or {}).get("name") if self._next_hint(d, st) else None,
                 "order": [{"name": n, "init": (st.get("init") or {}).get(n) if d["order"] == "initiative" else None,
                            "done": i < idx, "now": n == cur} for i, n in enumerate(order)],
                 "description": d["description"],

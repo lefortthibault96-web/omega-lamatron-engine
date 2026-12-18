@@ -463,11 +463,18 @@ class Ruleset:
             elif a.target == "optional":
                 line += " (target optional)"
             valid = (targets_by_action or {}).get(a.id)
+            same = ""
             if valid:
                 first = aims.setdefault(tuple(valid), a.name)      # (the same list is written once)
-                line += f" — targets now: {', '.join(valid)}" if first == a.name or len(valid) < 2 else f" — targets now: the same as for {first}"
+                same = "" if first == a.name or len(valid) < 2 else first
+                line += f" — targets now: {', '.join(valid)}" if not same else f" — targets now: the same as for {first}"
             if (infos or {}).get(a.id):
                 line += f" — right now: {infos[a.id]}"
+            if "action_line" in (self.data.get("formulas") or {}):
+                from rules_engine import text_formula
+                line = "- " + text_formula(self, "action_line", line[2:], {
+                    "id": a.id, "name": a.name, "description": a.description, "target": a.target,
+                    "targets": ", ".join(valid or []), "same_as": same, "right_now": (infos or {}).get(a.id) or ""}, a)
             lines.append(line)
             for pname, pdef in a.llm_params().items():
                 desc = pdef.get("description", "")

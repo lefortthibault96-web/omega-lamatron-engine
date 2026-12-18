@@ -62,7 +62,10 @@ class OrdersMixin:
                     way = next(ch for p, ch in picks if p == hit[1]).round.get(args[hit[1]]) if hit and hit[1] in args else None
                     if way:
                         args = {**args, hit[1]: way}
-                        out[-1]["round"] = {**out[-1], "label": f"{head}: {', '.join(map(str, args.values()))}", "args": args}
+                        rf = [*about, *(((getattr(ch, "round_facts", None) or {}).get(c) if p == hit[1] else None)
+                                        or (getattr(ch, "facts", None) or {}).get(c, "") for (p, ch), c in zip(picks, cs)), base]
+                        out[-1]["round"] = {**out[-1], "label": f"{head}: {', '.join(map(str, args.values()))}", "args": args,
+                                            "fact": "; ".join(f for f in rf if f)}
         got[name] = out
         return out
 
@@ -72,7 +75,7 @@ class OrdersMixin:
         for o in self.order_options(name):
             out.append(o)
             if split and o["round"]:
-                out.append({**o["round"], "fact": o["fact"].split(", avoiding it: ")[-1]})
+                out.append(o["round"])
         self._orders_seen.setdefault(name, {}).update({o["label"].lower(): o for o in out})
         return out
 

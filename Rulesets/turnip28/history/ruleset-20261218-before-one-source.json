@@ -1545,7 +1545,8 @@
           {
             "text": "You are steady"
           }
-        ]
+        ],
+        "lower_better": true
       },
       "move": {
         "type": "number",
@@ -1563,7 +1564,8 @@
         "type": "number",
         "default": 6,
         "name": "Inaccuracy",
-        "prompt": false
+        "prompt": false,
+        "lower_better": true
       },
       "wounds": {
         "type": "number",
@@ -1575,14 +1577,16 @@
         "type": "number",
         "default": 6,
         "name": "Vulnerability",
-        "prompt": false
+        "prompt": false,
+        "lower_better": true
       },
       "hurt": {
         "type": "number",
         "default": 0,
         "name": "Hurt",
         "in_log": false,
-        "prompt": false
+        "prompt": false,
+        "lower_better": true
       },
       "range": {
         "type": "number",
@@ -1601,19 +1605,6 @@
         "default": 0,
         "name": "Leash",
         "in_log": false,
-        "prompt": false
-      },
-      "weapon": {
-        "type": "derived",
-        "name": "Weapon",
-        "expr": "the kind of weapon equipped",
-        "body": {
-          "type": "item_stat",
-          "target": "self",
-          "slot": "weapon",
-          "stat": "kind",
-          "default": ""
-        },
         "prompt": false
       },
       "commander": {
@@ -7070,7 +7061,8 @@
             "args": {}
           }
         ]
-      }
+      },
+      "order_note": "devastating close range shot"
     },
     "move_and_shoot": {
       "name": "Move and Shoot",

@@ -18,7 +18,7 @@ turnip28:
   leash: 0
   weapon: ''
   commander: ''
-  conditions: []
+  conditions: [acted]
   traits: [officer, snob]
   follow: ''
   items:

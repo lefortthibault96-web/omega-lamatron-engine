@@ -57,16 +57,16 @@
    "h": 48,
    "tokens": {
     "Redbeard The Bloodthirsty": [
-     16,
-     26
+     22,
+     19
     ],
     "Dirty Harry": [
      11,
      31
     ],
     "Terminator": [
-     27,
-     27
+     21,
+     21
     ],
     "Red Fodder": [
      23,
@@ -74,7 +74,7 @@
     ],
     "Headbutting Brutes": [
      22,
-     28
+     15
     ],
     "Fucking Whelps": [
      25,
@@ -109,8 +109,8 @@
      6
     ],
     "Chanting Fodder": [
-     19,
-     15
+     20,
+     18
     ]
    },
    "objects": [
@@ -318,19 +318,19 @@
     "Headbutting Brutes": [
      [
       22,
-      28
+      15
      ],
      [
-      20,
-      27
+      23,
+      17
      ],
      [
-      21,
-      28
+      22,
+      16
      ],
      [
-      20,
-      26
+      23,
+      18
      ]
     ],
     "Fucking Whelps": [
@@ -437,10 +437,6 @@
     ],
     "Chanting Fodder": [
      [
-      19,
-      15
-     ],
-     [
       20,
       18
      ],
@@ -466,10 +462,6 @@
      ],
      [
       19,
-      16
-     ],
-     [
-      18,
       16
      ],
      [

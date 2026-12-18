@@ -18,7 +18,7 @@ turnip28:
   leash: 6
   weapon: ''
   commander: Redbeard The Bloodthirsty
-  conditions: []
+  conditions: [acted]
   traits: [coherency, follower, fearless]
   follow: ''
   items:

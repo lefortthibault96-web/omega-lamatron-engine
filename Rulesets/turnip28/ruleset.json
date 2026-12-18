@@ -3762,32 +3762,23 @@
                   "right": 0
                 },
                 {
-                  "type": "formula",
-                  "name": "can_shoot",
-                  "args": {
-                    "who": "target"
-                  }
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "target.models"
+                  },
+                  "right": 0
                 },
                 {
                   "type": "condition",
-                  "op": "<=",
+                  "op": "==",
                   "left": {
-                    "type": "board",
-                    "ask": "distance"
-                  },
-                  "right": {
                     "type": "formula",
-                    "name": "reach",
-                    "args": {
-                      "who": "target"
-                    }
-                  }
-                },
-                {
-                  "type": "board",
-                  "ask": "sees",
-                  "from": "target",
-                  "to": "actor"
+                    "name": "return_fire",
+                    "args": {}
+                  },
+                  "right": ""
                 }
               ]
             }
@@ -3914,68 +3905,54 @@
                   },
                   "then": "",
                   "else": {
-                    "type": "if",
-                    "condition": {
-                      "type": "condition",
-                      "op": "!=",
-                      "left": {
-                        "type": "formula",
-                        "name": "silent",
-                        "args": {
-                          "who": "target"
-                        }
-                      },
-                      "right": ""
-                    },
-                    "then": {
-                      "type": "formula",
-                      "name": "silent",
-                      "args": {
-                        "who": "target"
-                      }
-                    },
-                    "else": {
-                      "type": "if",
-                      "condition": {
-                        "type": "condition",
-                        "op": ">",
-                        "left": {
-                          "type": "board",
-                          "ask": "distance"
-                        },
-                        "right": {
+                    "type": "sequence",
+                    "steps": [
+                      {
+                        "type": "set_var",
+                        "name": "why",
+                        "value": {
                           "type": "formula",
-                          "name": "reach",
-                          "args": {
-                            "who": "target"
-                          }
+                          "name": "return_fire",
+                          "args": {}
                         }
                       },
-                      "then": {
-                        "type": "text",
-                        "template": "{actor} is out of their range"
-                      },
-                      "else": {
+                      {
                         "type": "if",
                         "condition": {
-                          "type": "logic",
-                          "op": "not",
-                          "args": [
-                            {
-                              "type": "board",
-                              "ask": "sees",
-                              "from": "target",
-                              "to": "actor"
-                            }
-                          ]
+                          "type": "condition",
+                          "op": "==",
+                          "left": {
+                            "type": "var",
+                            "name": "why"
+                          },
+                          "right": "range"
                         },
                         "then": {
                           "type": "text",
-                          "template": "they can't see {actor}"
+                          "template": "{actor} is out of their range"
                         },
-                        "else": ""
+                        "else": {
+                          "type": "if",
+                          "condition": {
+                            "type": "condition",
+                            "op": "==",
+                            "left": {
+                              "type": "var",
+                              "name": "why"
+                            },
+                            "right": "sight"
+                          },
+                          "then": {
+                            "type": "text",
+                            "template": "they can't see {actor}"
+                          },
+                          "else": {
+                            "type": "var",
+                            "name": "why"
+                          }
+                        }
                       }
-                    }
+                    ]
                   }
                 }
               },
@@ -4714,10 +4691,8 @@
             "name": "why",
             "value": {
               "type": "formula",
-              "name": "silent",
-              "args": {
-                "who": "target"
-              }
+              "name": "return_fire",
+              "args": {}
             }
           },
           {
@@ -4729,49 +4704,28 @@
                 "type": "var",
                 "name": "why"
               },
-              "right": ""
+              "right": "range"
             },
             "then": {
+              "type": "set_var",
+              "name": "why",
+              "value": "you're out of their range"
+            },
+            "else": {
               "type": "if",
               "condition": {
                 "type": "condition",
-                "op": ">",
+                "op": "==",
                 "left": {
-                  "type": "board",
-                  "ask": "distance"
+                  "type": "var",
+                  "name": "why"
                 },
-                "right": {
-                  "type": "formula",
-                  "name": "reach",
-                  "args": {
-                    "who": "target"
-                  }
-                }
+                "right": "sight"
               },
               "then": {
                 "type": "set_var",
                 "name": "why",
-                "value": "you're out of their range"
-              },
-              "else": {
-                "type": "if",
-                "condition": {
-                  "type": "logic",
-                  "op": "not",
-                  "args": [
-                    {
-                      "type": "board",
-                      "ask": "sees",
-                      "from": "target",
-                      "to": "actor"
-                    }
-                  ]
-                },
-                "then": {
-                  "type": "set_var",
-                  "name": "why",
-                  "value": "they can't see you"
-                }
+                "value": "they can't see you"
               }
             }
           },
@@ -4899,28 +4853,11 @@
             "type": "condition",
             "op": "<=",
             "left": {
-              "type": "math",
-              "op": "sub",
-              "args": [
-                {
-                  "type": "board",
-                  "ask": "distance",
-                  "default": 99
-                },
-                1
-              ]
+              "type": "formula",
+              "name": "charge_need",
+              "args": {}
             },
-            "right": {
-              "type": "math",
-              "op": "add",
-              "args": [
-                {
-                  "type": "get",
-                  "path": "actor.move"
-                },
-                2
-              ]
-            }
+            "right": 2
           }
         ]
       }
@@ -4940,35 +4877,20 @@
             "type": "set_var",
             "name": "far",
             "value": {
-              "type": "math",
-              "op": "add",
-              "args": [
-                {
-                  "type": "get",
-                  "path": "actor.move"
-                },
-                12
-              ]
+              "type": "formula",
+              "name": "run_reach",
+              "args": {
+                "roll": 12
+              }
             }
           },
           {
             "type": "set_var",
             "name": "need",
             "value": {
-              "type": "math",
-              "op": "sub",
-              "args": [
-                {
-                  "type": "board",
-                  "ask": "distance",
-                  "default": 0
-                },
-                1,
-                {
-                  "type": "get",
-                  "path": "actor.move"
-                }
-              ]
+              "type": "formula",
+              "name": "charge_need",
+              "args": {}
             }
           },
           {
@@ -5012,57 +4934,9 @@
             "type": "set_var",
             "name": "reach",
             "value": {
-              "type": "if",
-              "condition": {
-                "type": "condition",
-                "op": "<=",
-                "left": {
-                  "type": "var",
-                  "name": "need"
-                },
-                "right": 2
-              },
-              "then": "you're almost sure to reach them",
-              "else": {
-                "type": "if",
-                "condition": {
-                  "type": "condition",
-                  "op": "<=",
-                  "left": {
-                    "type": "var",
-                    "name": "need"
-                  },
-                  "right": 5
-                },
-                "then": "you'll very likely reach them",
-                "else": {
-                  "type": "if",
-                  "condition": {
-                    "type": "condition",
-                    "op": "<=",
-                    "left": {
-                      "type": "var",
-                      "name": "need"
-                    },
-                    "right": 7
-                  },
-                  "then": "you'll probably reach them",
-                  "else": {
-                    "type": "if",
-                    "condition": {
-                      "type": "condition",
-                      "op": "<=",
-                      "left": {
-                        "type": "var",
-                        "name": "need"
-                      },
-                      "right": 9
-                    },
-                    "then": "a bit less than an even chance to reach them",
-                    "else": "you'll probably fall short"
-                  }
-                }
-              }
+              "type": "formula",
+              "name": "charge_odds",
+              "args": {}
             }
           },
           {
@@ -6253,9 +6127,11 @@
             ]
           },
           {
-            "type": "get",
-            "path": "actor.any_target",
-            "default": false
+            "type": "formula",
+            "name": "may_pick_any",
+            "args": {
+              "who": "actor"
+            }
           }
         ]
       }
@@ -6472,6 +6348,456 @@
             }
           }
         ]
+      }
+    },
+    "route_words": {
+      "description": "What's said about a move going round bad ground. {case}: standing (already in it), no_way, no_way_this_time, longer ({squares}: how far going round is), can, folded (the way round asked on its own; {facts}: what would come of it).",
+      "shared_variables": true,
+      "body": {
+        "type": "if",
+        "condition": {
+          "type": "condition",
+          "op": "==",
+          "left": {
+            "type": "var",
+            "name": "case"
+          },
+          "right": "standing"
+        },
+        "then": "you're standing in it",
+        "else": {
+          "type": "if",
+          "condition": {
+            "type": "condition",
+            "op": "==",
+            "left": {
+              "type": "var",
+              "name": "case"
+            },
+            "right": "no_way"
+          },
+          "then": "no way to avoid it",
+          "else": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "var",
+                "name": "case"
+              },
+              "right": "no_way_this_time"
+            },
+            "then": "no way to avoid it this time",
+            "else": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "var",
+                  "name": "case"
+                },
+                "right": "longer"
+              },
+              "then": "avoiding it makes it {squares}",
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": "==",
+                  "left": {
+                    "type": "var",
+                    "name": "case"
+                  },
+                  "right": "can"
+                },
+                "then": "it can be avoided",
+                "else": {
+                  "type": "if",
+                  "condition": {
+                    "type": "condition",
+                    "op": "==",
+                    "left": {
+                      "type": "var",
+                      "name": "case"
+                    },
+                    "right": "folded"
+                  },
+                  "then": "avoiding it: {facts}",
+                  "else": ""
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "run_reach": {
+      "description": "How far the actor gets with Movement + a 2D6 roll of {roll} (2: the worst, 12: the best): charges and marches.",
+      "inputs": [
+        "roll"
+      ],
+      "body": {
+        "type": "math",
+        "op": "add",
+        "args": [
+          {
+            "type": "get",
+            "path": "actor.move"
+          },
+          {
+            "type": "var",
+            "name": "roll"
+          }
+        ]
+      }
+    },
+    "charge_need": {
+      "description": "What the 2D6 must roll for the actor's charge to reach the target (0 or less: Movement alone is enough).",
+      "inputs": [],
+      "body": {
+        "type": "math",
+        "op": "sub",
+        "args": [
+          {
+            "type": "board",
+            "ask": "distance",
+            "default": 99
+          },
+          1,
+          {
+            "type": "get",
+            "path": "actor.move"
+          }
+        ]
+      }
+    },
+    "charge_odds": {
+      "description": "The odds of the actor's charge reaching the target, in words.",
+      "inputs": [],
+      "body": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "need",
+            "value": {
+              "type": "formula",
+              "name": "charge_need",
+              "args": {}
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "<=",
+              "left": {
+                "type": "var",
+                "name": "need"
+              },
+              "right": 2
+            },
+            "then": "you're almost sure to reach them",
+            "else": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "<=",
+                "left": {
+                  "type": "var",
+                  "name": "need"
+                },
+                "right": 5
+              },
+              "then": "you'll very likely reach them",
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": "<=",
+                  "left": {
+                    "type": "var",
+                    "name": "need"
+                  },
+                  "right": 7
+                },
+                "then": "you'll probably reach them",
+                "else": {
+                  "type": "if",
+                  "condition": {
+                    "type": "condition",
+                    "op": "<=",
+                    "left": {
+                      "type": "var",
+                      "name": "need"
+                    },
+                    "right": 9
+                  },
+                  "then": "a bit less than an even chance to reach them",
+                  "else": "you'll probably fall short"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "may_pick_any": {
+      "description": "May {who} shoot or charge any enemy in range, not just the closest (Sharpshooters)?",
+      "inputs": [
+        "who"
+      ],
+      "body": {
+        "type": "get",
+        "path": "{who}.any_target",
+        "default": false
+      }
+    },
+    "return_fire": {
+      "description": "Why the target won't shoot back at the actor: \"\" (they will), range (out of their range), sight (they can't see the actor), or why they can't shoot at all.",
+      "inputs": [],
+      "body": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "why",
+            "value": {
+              "type": "formula",
+              "name": "silent",
+              "args": {
+                "who": "target"
+              }
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "var",
+                "name": "why"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": ">",
+                "left": {
+                  "type": "board",
+                  "ask": "distance"
+                },
+                "right": {
+                  "type": "formula",
+                  "name": "reach",
+                  "args": {
+                    "who": "target"
+                  }
+                }
+              },
+              "then": {
+                "type": "set_var",
+                "name": "why",
+                "value": "range"
+              },
+              "else": {
+                "type": "if",
+                "condition": {
+                  "type": "logic",
+                  "op": "not",
+                  "args": [
+                    {
+                      "type": "board",
+                      "ask": "sees",
+                      "from": "target",
+                      "to": "actor"
+                    }
+                  ]
+                },
+                "then": {
+                  "type": "set_var",
+                  "name": "why",
+                  "value": "sight"
+                }
+              }
+            }
+          },
+          {
+            "type": "var",
+            "name": "why"
+          }
+        ]
+      }
+    },
+    "action_line": {
+      "description": "One action in the decide prompt's list. Pieces: {id}, {name}, {description}, {target} (required / optional / none), {targets}, {same_as} (an action listed above with the same targets), {right_now} (the action's live facts).",
+      "shared_variables": true,
+      "body": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "line",
+            "value": "{id}: {name} — {description}"
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "var",
+                "name": "target"
+              },
+              "right": "required"
+            },
+            "then": {
+              "type": "set_var",
+              "name": "line",
+              "value": "{line} (needs a target)"
+            },
+            "else": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "var",
+                  "name": "target"
+                },
+                "right": "optional"
+              },
+              "then": {
+                "type": "set_var",
+                "name": "line",
+                "value": "{line} (target optional)"
+              }
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "!=",
+              "left": {
+                "type": "var",
+                "name": "targets"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "if",
+              "condition": {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "var",
+                  "name": "same_as"
+                },
+                "right": ""
+              },
+              "then": {
+                "type": "set_var",
+                "name": "line",
+                "value": "{line} — targets now: {targets}"
+              },
+              "else": {
+                "type": "set_var",
+                "name": "line",
+                "value": "{line} — targets now: the same as for {same_as}"
+              }
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "!=",
+              "left": {
+                "type": "var",
+                "name": "right_now"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "set_var",
+              "name": "line",
+              "value": "{line} — right now: {right_now}"
+            }
+          },
+          {
+            "type": "var",
+            "name": "line"
+          }
+        ]
+      }
+    },
+    "target_line": {
+      "description": "One target in an action's \"targets now\". Pieces: {name}, {relation} (friend / foe / yourself), {where} (distance and direction), {info} (the action's target_info). Actor and target are readable too.",
+      "shared_variables": true,
+      "body": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "set_var",
+            "name": "bits",
+            "value": {
+              "type": "var",
+              "name": "relation"
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "!=",
+              "left": {
+                "type": "var",
+                "name": "where"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "set_var",
+              "name": "bits",
+              "value": "{bits}, {where}"
+            }
+          },
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "!=",
+              "left": {
+                "type": "var",
+                "name": "info"
+              },
+              "right": ""
+            },
+            "then": {
+              "type": "set_var",
+              "name": "bits",
+              "value": "{bits}, {info}"
+            }
+          },
+          {
+            "type": "text",
+            "template": "{name} ({bits})"
+          }
+        ]
+      }
+    },
+    "target_rule": {
+      "description": "The line under \"Around you\" naming the targets the character may pick. Pieces: {targets}.",
+      "shared_variables": true,
+      "body": {
+        "type": "text",
+        "template": "Your target must be one of: {targets} (or empty)."
       }
     }
   },
@@ -6691,9 +7017,11 @@
           {
             "type": "if",
             "condition": {
-              "type": "get",
-              "path": "actor.any_target",
-              "default": false
+              "type": "formula",
+              "name": "may_pick_any",
+              "args": {
+                "who": "actor"
+              }
             },
             "then": {
               "type": "set_var",
@@ -6727,9 +7055,11 @@
         "op": "not",
         "args": [
           {
-            "type": "get",
-            "path": "actor.any_target",
-            "default": false
+            "type": "formula",
+            "name": "may_pick_any",
+            "args": {
+              "who": "actor"
+            }
           }
         ]
       },
@@ -7086,9 +7416,11 @@
       "order_note": {
         "type": "if",
         "condition": {
-          "type": "get",
-          "path": "actor.any_target",
-          "default": false
+          "type": "formula",
+          "name": "may_pick_any",
+          "args": {
+            "who": "actor"
+          }
         },
         "then": "{actor} can shoot any enemy in range and in sight after the move, not just the closest. Promise nothing for certain.",
         "else": "{actor} will shoot the closest enemy in sight after the move, whoever that is. Promise no other target."
@@ -7112,9 +7444,11 @@
               }
             },
             "any_target": {
-              "type": "get",
-              "path": "actor.any_target",
-              "default": false
+              "type": "formula",
+              "name": "may_pick_any",
+              "args": {
+                "who": "actor"
+              }
             },
             "foe_info": {
               "type": "formula",
@@ -7260,9 +7594,11 @@
             "type": "set_var",
             "name": "free",
             "value": {
-              "type": "get",
-              "path": "actor.any_target",
-              "default": false
+              "type": "formula",
+              "name": "may_pick_any",
+              "args": {
+                "who": "actor"
+              }
             }
           },
           {
@@ -7710,37 +8046,25 @@
           "choices": {
             "goals": true,
             "distance": {
-              "type": "math",
-              "op": "add",
-              "args": [
-                {
-                  "type": "get",
-                  "path": "actor.move"
-                },
-                7
-              ]
+              "type": "formula",
+              "name": "run_reach",
+              "args": {
+                "roll": 7
+              }
             },
             "sure": {
-              "type": "math",
-              "op": "add",
-              "args": [
-                {
-                  "type": "get",
-                  "path": "actor.move"
-                },
-                2
-              ]
+              "type": "formula",
+              "name": "run_reach",
+              "args": {
+                "roll": 2
+              }
             },
             "most": {
-              "type": "math",
-              "op": "add",
-              "args": [
-                {
-                  "type": "get",
-                  "path": "actor.move"
-                },
-                12
-              ]
+              "type": "formula",
+              "name": "run_reach",
+              "args": {
+                "roll": 12
+              }
             },
             "only_if": {
               "approach": {
@@ -8007,9 +8331,11 @@
         "op": "not",
         "args": [
           {
-            "type": "get",
-            "path": "actor.any_target",
-            "default": false
+            "type": "formula",
+            "name": "may_pick_any",
+            "args": {
+              "who": "actor"
+            }
           }
         ]
       },
@@ -8044,15 +8370,11 @@
               "path": "target.distance"
             },
             "right": {
-              "type": "math",
-              "op": "add",
-              "args": [
-                {
-                  "type": "get",
-                  "path": "actor.move"
-                },
-                12
-              ]
+              "type": "formula",
+              "name": "run_reach",
+              "args": {
+                "roll": 12
+              }
             }
           },
           {
@@ -8364,18 +8686,9 @@
                     "type": "set_var",
                     "name": "needed",
                     "value": {
-                      "type": "math",
-                      "op": "sub",
-                      "args": [
-                        {
-                          "type": "board"
-                        },
-                        1,
-                        {
-                          "type": "get",
-                          "path": "actor.move"
-                        }
-                      ]
+                      "type": "formula",
+                      "name": "charge_need",
+                      "args": {}
                     }
                   },
                   {
@@ -9611,8 +9924,6 @@
           }
         ]
       },
-      "rounds": 2,
-      "next": "opening",
       "prompt": "parley",
       "actions": {
         "allow": []
@@ -9637,6 +9948,16 @@
           },
           {
             "type": "checkpoint"
+          },
+          {
+            "type": "next_phase",
+            "phase": "opening"
+          }
+        ],
+        "phase_start": [
+          {
+            "type": "set_rounds",
+            "value": 2
           }
         ]
       }
@@ -9696,8 +10017,6 @@
         "decider_prompt": "opening_orders",
         "decider_actions": "true"
       },
-      "rounds": 1,
-      "next": "battle",
       "actions": {
         "allow": [
           "#opening"
@@ -9722,6 +10041,16 @@
         "phase_end": [
           {
             "type": "checkpoint"
+          },
+          {
+            "type": "next_phase",
+            "phase": "battle"
+          }
+        ],
+        "phase_start": [
+          {
+            "type": "set_rounds",
+            "value": 1
           }
         ]
       }
@@ -9741,23 +10070,53 @@
           {
             "name": "Snobs",
             "if": {
-              "type": "has",
-              "target": "actor",
-              "kind": "trait",
-              "name": "snob"
+              "type": "logic",
+              "op": "and",
+              "args": [
+                {
+                  "type": "has",
+                  "target": "actor",
+                  "kind": "trait",
+                  "name": "snob"
+                },
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.models"
+                  },
+                  "right": 0
+                }
+              ]
             }
           },
           {
             "name": "Remaining followers",
             "if": {
               "type": "logic",
-              "op": "not",
+              "op": "and",
               "args": [
                 {
-                  "type": "has",
-                  "target": "actor",
-                  "kind": "condition",
-                  "name": "acted"
+                  "type": "logic",
+                  "op": "not",
+                  "args": [
+                    {
+                      "type": "has",
+                      "target": "actor",
+                      "kind": "condition",
+                      "name": "acted"
+                    }
+                  ]
+                },
+                {
+                  "type": "condition",
+                  "op": ">",
+                  "left": {
+                    "type": "get",
+                    "path": "actor.models"
+                  },
+                  "right": 0
                 }
               ]
             }
@@ -9786,8 +10145,6 @@
         },
         "decider_prompt": "who_next"
       },
-      "rounds": 4,
-      "next": "aftermath",
       "actions": {
         "deny": [
           "#opening",
@@ -9839,6 +10196,16 @@
         "phase_end": [
           {
             "type": "checkpoint"
+          },
+          {
+            "type": "next_phase",
+            "phase": "aftermath"
+          }
+        ],
+        "phase_start": [
+          {
+            "type": "set_rounds",
+            "value": 4
           }
         ]
       },
@@ -10186,15 +10553,11 @@
                 "ask": "objectives",
                 "charge": "closest",
                 "distance": {
-                  "type": "math",
-                  "op": "add",
-                  "args": [
-                    {
-                      "type": "get",
-                      "path": "actor.move"
-                    },
-                    12
-                  ]
+                  "type": "formula",
+                  "name": "run_reach",
+                  "args": {
+                    "roll": 12
+                  }
                 },
                 "gone": "closest"
               },
@@ -10282,15 +10645,11 @@
                 "ask": "reachable",
                 "kind": "objective",
                 "distance": {
-                  "type": "math",
-                  "op": "add",
-                  "args": [
-                    {
-                      "type": "get",
-                      "path": "actor.move"
-                    },
-                    7
-                  ]
+                  "type": "formula",
+                  "name": "run_reach",
+                  "args": {
+                    "roll": 7
+                  }
                 },
                 "within": 1,
                 "held": false,
@@ -10339,15 +10698,11 @@
                 "ask": "reachable",
                 "kind": "objective",
                 "distance": {
-                  "type": "math",
-                  "op": "add",
-                  "args": [
-                    {
-                      "type": "get",
-                      "path": "actor.move"
-                    },
-                    7
-                  ]
+                  "type": "formula",
+                  "name": "run_reach",
+                  "args": {
+                    "roll": 7
+                  }
                 },
                 "within": 1,
                 "held": false,
@@ -10393,15 +10748,11 @@
                   "kind": "foes, objective",
                   "distance": 99,
                   "beyond": {
-                    "type": "math",
-                    "op": "add",
-                    "args": [
-                      {
-                        "type": "get",
-                        "path": "actor.move"
-                      },
-                      7
-                    ]
+                    "type": "formula",
+                    "name": "run_reach",
+                    "args": {
+                      "roll": 7
+                    }
                   },
                   "most": 2,
                   "held": false
@@ -10412,15 +10763,11 @@
                   "kind": "foes",
                   "distance": 99,
                   "beyond": {
-                    "type": "math",
-                    "op": "add",
-                    "args": [
-                      {
-                        "type": "get",
-                        "path": "actor.move"
-                      },
-                      7
-                    ]
+                    "type": "formula",
+                    "name": "run_reach",
+                    "args": {
+                      "roll": 7
+                    }
                   },
                   "most": 2
                 }
@@ -10593,15 +10940,11 @@
                 "ask": "objectives",
                 "charge": "closest",
                 "distance": {
-                  "type": "math",
-                  "op": "add",
-                  "args": [
-                    {
-                      "type": "get",
-                      "path": "actor.move"
-                    },
-                    12
-                  ]
+                  "type": "formula",
+                  "name": "run_reach",
+                  "args": {
+                    "roll": 12
+                  }
                 },
                 "gone": "closest"
               },
@@ -10689,15 +11032,11 @@
                 "ask": "reachable",
                 "kind": "objective",
                 "distance": {
-                  "type": "math",
-                  "op": "add",
-                  "args": [
-                    {
-                      "type": "get",
-                      "path": "actor.move"
-                    },
-                    7
-                  ]
+                  "type": "formula",
+                  "name": "run_reach",
+                  "args": {
+                    "roll": 7
+                  }
                 },
                 "within": 1,
                 "held": false,
@@ -10746,15 +11085,11 @@
                 "ask": "reachable",
                 "kind": "objective",
                 "distance": {
-                  "type": "math",
-                  "op": "add",
-                  "args": [
-                    {
-                      "type": "get",
-                      "path": "actor.move"
-                    },
-                    7
-                  ]
+                  "type": "formula",
+                  "name": "run_reach",
+                  "args": {
+                    "roll": 7
+                  }
                 },
                 "within": 1,
                 "held": false,
@@ -10800,15 +11135,11 @@
                   "kind": "foes, objective",
                   "distance": 99,
                   "beyond": {
-                    "type": "math",
-                    "op": "add",
-                    "args": [
-                      {
-                        "type": "get",
-                        "path": "actor.move"
-                      },
-                      7
-                    ]
+                    "type": "formula",
+                    "name": "run_reach",
+                    "args": {
+                      "roll": 7
+                    }
                   },
                   "most": 2,
                   "held": false
@@ -10819,15 +11150,11 @@
                   "kind": "foes",
                   "distance": 99,
                   "beyond": {
-                    "type": "math",
-                    "op": "add",
-                    "args": [
-                      {
-                        "type": "get",
-                        "path": "actor.move"
-                      },
-                      7
-                    ]
+                    "type": "formula",
+                    "name": "run_reach",
+                    "args": {
+                      "roll": 7
+                    }
                   },
                   "most": 2
                 }

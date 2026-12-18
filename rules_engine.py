@@ -878,13 +878,9 @@ def evaluate(spec, ctx: ActionContext, depth=0):
 
     if t == "retarget":
         # Aim at someone else, e.g. whoever is closest after a move. "" when nobody fits.
-        names = ctx.board.nearest(ctx.names["actor"]) if ctx.board is not None else []
         like = str(ev(spec["prefer"]) or "") if spec.get("prefer") is not None else ""
-        if like and like not in names and spec.get("any") is not None and ev(spec["any"]) and ctx.board is not None:
-            me, far = ctx.names["actor"], None if spec.get("range") is None else _num(ev(spec["range"]))      # not only the closest
-            if like in ctx.board.foes(me) and ctx.board.sees(me, like) and (far is None or ctx.board.distance(me, like) <= far):
-                names = [like]
-        name = like if like in names else names[0] if names else ""      # (several equally close: the one they went for)
+        name = closest_target(ctx.board, ctx.names["actor"], like, spec.get("any") is not None and bool(ev(spec["any"])),
+                              None if spec.get("range") is None else _num(ev(spec["range"]))) if ctx.board is not None else ""
         if name and name != ctx.names["target"]:
             if any(e.get("who") == "target" for e in ctx.effects):
                 raise RuleError("retarget: the first target was already changed by this action")
@@ -1394,6 +1390,10 @@ def evaluate(spec, ctx: ActionContext, depth=0):
             e["action"], e["against"] = str(spec.get("action") or ""), spec.get("against")
         elif t == "declare_winner":
             e["score"] = spec.get("score")
+        elif t == "set_rounds":
+            e["value"] = ev(spec.get("value"))
+        elif t == "next_phase":
+            e["phase"] = ctx.render(str(ev(spec.get("phase", "")) or "")).strip()
         elif t == "end_if_lost":
             e["lost"], e["checkpoint"] = spec.get("lost"), str(spec.get("checkpoint", True)).lower() != "false"
         e["actor"] = ctx.names.get("actor") or ""
@@ -1401,6 +1401,23 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         return None
 
     raise RuleError(f"unknown spec type {t!r}")
+
+
+TEXT_FORMULAS = ("action_line", "target_line", "target_rule", "route_words")      # lines a ruleset may write itself
+
+
+def text_formula(ruleset, name, default, vals=None, action=None, actor="", actor_state=None, target=None, target_state=None) -> str:
+    """A line the engine writes into a prompt, written by the ruleset's formula `name` when it has one:
+    its value is the line; {default} is the usual line, and `vals` are its pieces. Else `default`."""
+    if ruleset is None or name not in (ruleset.data.get("formulas") or {}):
+        return default
+    try:
+        ctx = ActionContext(ruleset, action, actor, actor_state if actor_state is not None else {}, target, target_state)
+        ctx.preview = True
+        ctx.vars.update({**(vals or {}), "default": default})
+        return str(evaluate({"type": "formula", "name": name}, ctx) or "")
+    except Exception:                                  # noqa: BLE001 (a broken formula: the usual line)
+        return default
 
 
 def reactions_label(ctx) -> str:
@@ -1411,7 +1428,7 @@ def reactions_label(ctx) -> str:
     return reactions.card_label(ctx.ruleset, *ctx.reaction_card)
 
 
-PHASE_STEPS = ("for_each", "write", "checkpoint", "declare_winner", "end_if_lost", "spawn", "use_action")
+PHASE_STEPS = ("for_each", "write", "checkpoint", "declare_winner", "end_if_lost", "spawn", "use_action", "set_rounds", "next_phase")
 
 
 # ----------------------------------------------------------------------
@@ -1540,12 +1557,20 @@ def _closest_foe(spec, board, a, ctx, ev):
     """The closest foe ("seen": in sight only), or `prefer` when it's as close; with `any` (yes), also
     when `prefer` could be picked: a foe in sight within `range`. "" : nobody."""
     seen = spec.get("seen") is None or bool(ev(spec["seen"]))
-    hit = board.nearest(a, seen=seen)
     like = str(ev(spec["prefer"])) if spec.get("prefer") is not None else ""
-    if like and like not in hit and spec.get("any") is not None and ev(spec["any"]):
-        rng = _num(ev(spec.get("range", 0)))
-        if like in board.foes(a) and board.sees(a, like) and board.distance(a, like) <= rng:
-            return like
+    any_ = spec.get("any") is not None and bool(ev(spec["any"]))
+    return closest_target(board, a, like, any_, _num(ev(spec.get("range", 0))) if any_ else None, seen)
+
+
+def closest_target(board, a, like="", any_=False, rng=None, seen=True) -> str:
+    """Whom `a` shoots or goes for: the closest foe (in sight, with `seen`); `like` when it's as close
+    (several equally close: the one they went for), or with `any_` when `like` is a foe in sight
+    within `rng` (None: any distance). "" : nobody. The one rule for "the closest target": the
+    retarget step, the board's closest_foe and {you_are_closest} all use it."""
+    hit = board.nearest(a, seen=seen)
+    if like and like not in hit and any_ and like in board.foes(a) and board.sees(a, like) \
+            and (rng is None or board.distance(a, like) <= rng):
+        return like
     return like if like and like in hit else hit[0] if hit else ""
 
 
@@ -1783,7 +1808,8 @@ def describe_effect(e) -> str:
     if e["kind"] == "phase":
         return {"write": e.get("text") or "", "checkpoint": "new checkpoint", "declare_winner": "declare the winner",
                 "end_if_lost": "check if a side has lost", "spawn": f"spawn {e.get('count')} from {e.get('what')}",
-                "use_action": f"use {e.get('action')}"}.get(e["step"], e["step"])
+                "use_action": f"use {e.get('action')}", "set_rounds": f"lasts {e.get('value')} rounds",
+                "next_phase": f"then {e.get('phase') or 'no phase'}"}.get(e["step"], e["step"])
     if e["kind"] == "modify":
         if e.get("manual") and e.get("label"):
             return f"⚠ {e['name']}: {e['label']} (no sheet — track it yourself)"
@@ -2208,8 +2234,7 @@ def _list_spec(spec, ctx):
         r["seen"] = True if board is None or not board.has(r["name"]) or not frm or not board.has(frm) else board.sees(frm, r["name"])
         both = board is not None and frm and board.has(frm) and board.has(r["name"]) and r["kind"] == "character"
         r["sees_you"] = bool(both and board.sees(r["name"], frm))
-        r["you_are_closest"] = bool(both and d is not None and not any(
-            board.distance(r["name"], o) < d and board.sees(r["name"], o) for o in board.foes(r["name"]) if o != frm))
+        r["you_are_closest"] = bool(both and d is not None and frm in board.nearest(r["name"]))     # (as closest_target)
     if on_map and any(r["kind"] != "character" for r in rows):
         import battlemap as Bm
         import grid as G

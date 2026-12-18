@@ -284,7 +284,7 @@ Test the edges: a character with no sheet (the `??` defaults), a target that is 
 - **Orders**: let the officer decide everything (which unit, what it does, whether they go along) with `orders_for` and `activate … order`; the unit then costs one call (its words). See *Orders* in FORMAT.md. `must` keeps officers from forgetting; a line in the phase's turn block (`block`, a *Say* under a condition) tells one with nobody to order what to do about it.
 - **Characters only know what they read.** Without the option `results_in_scene` they don't see who fell. Without `info` they march out of range: tell them what's in reach.
 - **"Where to?" is the wrong question.** A small model asked for a direction picks one at random, often toward its own side. Offer goals instead.
-- **End with a phase, not with nothing.** After the last phase characters act freely again. A `next` phase that allows no action (`"allow": ["#aftermath"]`) lets them talk only.
+- **End with a phase, not with nothing.** After the last phase characters act freely again. A next phase (*Then start a phase* when the phase ends) that allows no action (`"allow": ["#aftermath"]`) lets them talk only.
 - **A bonus move isn't a new turn.** Ask for it inside the action (`ask_character` with `moves`, then `walk`). `activate` on the actor gives them a whole second go.
 - **Missing defaults ask the GM.** Every stat read on a target that might be an NPC without a sheet needs `?? default`, unless being asked is what you want.
 - **`target_weight` lets the actor target itself.** Use it for actions that can (healing); leave it off attacks, or combine it with `aim: "foes"` and groups.

@@ -413,10 +413,17 @@ class MechanicsMixin:
             for t in e["targets"]:
                 where = self.battle_where(speaker, t) if t != speaker else None
                 rel = action_table.relation(self, speaker, t) if t != speaker else "yourself"
+                info = action_table.target_info(self, speaker, a, t)
                 bits = [b for b in (wording.say(self.ruleset, rel) if rel in ("friend", "foe") else rel,
-                                    where[1] if where else "",
-                                    action_table.target_info(self, speaker, a, t)) if b]
-                lines.append(f"{t} ({', '.join(bits)})" if bits else t)
+                                    where[1] if where else "", info) if b]
+                line = f"{t} ({', '.join(bits)})" if bits else t
+                if "target_line" in (self.ruleset.data.get("formulas") or {}):
+                    from rules_engine import text_formula
+                    line = text_formula(self.ruleset, "target_line", line,
+                                        {"name": t, "relation": wording.say(self.ruleset, rel) if rel in ("friend", "foe") else rel,
+                                         "where": where[1] if where else "", "info": info},
+                                        a, speaker, self.state_for(speaker), t, self.state_for(t) if t != speaker else None)
+                lines.append(line)
                 if t not in eligible:
                     eligible.append(t)
             target_lines[e["id"]] = lines

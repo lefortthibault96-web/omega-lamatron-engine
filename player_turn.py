@@ -123,13 +123,21 @@ def build_intent_messages(*, speaker, system_text, user_head, actions_text, gm_i
         + (f"### {wording.say(rules, 'around_heading')}\n"
            + ("\n".join(f"- {a}" for a in around) or f"- {wording.say(rules, 'around_empty')}") + "\n\n"
            if around is not None and show_around else "")
-        + (f"Your target must be one of: {', '.join(targets)} (or empty).\n\n" if targets else "")
+        + (_target_rule(rules, targets) if targets else "")
         + f"The GM says:\n{gm_input or '(nothing — it is your move)'}\n\n"
         f"You are {speaker}. {choose}\n"
         + ("Answer with JSON only: intent, action, target, question, "
            + ("destination, " if ways else "") + ("move, " if around is not None and can_move else "") + "args.")
     )
     return [{"role": "system", "content": system_text}, {"role": "user", "content": user}]
+
+
+def _target_rule(rules, targets) -> str:
+    """"Your target must be one of: …", or the ruleset's own line (its formula "target_rule")."""
+    from rules_engine import text_formula
+    line = text_formula(rules, "target_rule", f"Your target must be one of: {', '.join(targets)} (or empty).",
+                        {"targets": ", ".join(targets)})
+    return f"{line}\n\n" if line else ""
 
 
 def parse_intent(raw: str, ruleset) -> dict:

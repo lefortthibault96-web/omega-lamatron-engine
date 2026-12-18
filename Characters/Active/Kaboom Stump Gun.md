@@ -5,7 +5,7 @@ profile: stump_gun
 turnip28:
   category: blue
   models: 1
-  panic: 1
+  panic: 2
   move: 0
   attacks: 3
   inaccuracy: 6
@@ -18,7 +18,7 @@ turnip28:
   leash: 6
   weapon: ''
   commander: King Henry The Magnificent
-  conditions: []
+  conditions: [powder_smoke, acted]
   traits: [coherency, follower, stump_gun, immovable]
   follow: ''
   items:

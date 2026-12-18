@@ -66,15 +66,45 @@ class Goals(list):
     going round bad ground}, when that's asked on its own (else both are in the list)."""
     facts: dict = {}
     round: dict = {}
+    base: dict = {}          # {label: its facts before what's said about going round}
+    fold: dict = {}          # {label: what's said about going round, when it's asked on its own}
+    round_facts: dict = {}   # {label: the facts of the same move going round}
 
     def folded(self, pairs):
         """The list with each goal once: going round is asked on its own."""
         out = Goals(t for t in self if t not in pairs.values())
         out.round = dict(pairs)
         out.facts = {t: self.facts.get(t, "") for t in out}
+        out.round_facts = {t: self.facts.get(r, "") for t, r in pairs.items()}
         for t, r in pairs.items():
-            out.facts[t] = out.facts[t].rsplit(", ", 1)[0] + f", avoiding it: {self.facts[r]}"
+            base = self.base.get(t, out.facts[t].rsplit(", ", 1)[0])
+            out.facts[t] = base + ", " + (self.fold.get(t) or f"avoiding it: {self.facts[r]}")
         return out
+
+
+ROUTE_WORDS = {"standing": "you're standing in it", "no_way": "no way to avoid it",
+               "no_way_this_time": "no way to avoid it this time", "folded": "avoiding it: {facts}"}
+
+
+def route_words(look, case, **vals) -> str:
+    """What's said about going round bad ground. A ruleset says it with its formula "route_words"
+    ({case}: standing, no_way, no_way_this_time, longer, can, folded; {squares}; {facts}: the
+    facts of the move going round); without one, the usual words."""
+    rs = look.rs
+    if "route_words" in (rs.data.get("formulas") or {}):
+        from rules_engine import ActionContext, evaluate
+        ctx = ActionContext(rs, look.action, look.name, copy.deepcopy(look.state_of(look.name)), None, None)
+        ctx._board, ctx.preview, ctx.goal_look = look.board, True, look
+        ctx.vars.update({"case": case, "squares": "", "facts": "", **vals})
+        try:
+            return str(evaluate({"type": "formula", "name": "route_words"}, ctx) or "")
+        except Exception:                                     # noqa: BLE001 (a broken formula: the usual words)
+            pass
+    if case == "longer":
+        return wording.say(rs, "avoid_longer", squares=vals.get("squares", ""))
+    if case == "can":
+        return wording.say(rs, "avoid_can")
+    return ROUTE_WORDS.get(case, "").replace("{facts}", str(vals.get("facts", "")))
 
 
 def avoid_param(action, linked=None):
@@ -512,7 +542,7 @@ def options(rs, action, ch, board, name, state_of, orders="", pname=None) -> Goa
     """What `name` could be up to with a move, and what would come of each. Whatever their orders
     name is offered too, however far down the list. pname: the action's parameter this is for."""
     out = Goals()
-    out.facts, pairs = {}, {}
+    out.facts, out.base, out.fold, pairs = {}, {}, {}, {}
     if board is None or not board.has(name):
         return out
     look = _Look(rs, action, board, name, state_of)
@@ -601,7 +631,8 @@ def _options_new(look, g, gid, out, pairs, orders, only, ch, dist, sure, most, r
             continue
         stuck = {o["name"] for o in look.inside()}
         if set(bad) <= stuck:
-            out.facts[out[-1]] += ", you're standing in it"
+            said_r = route_words(look, "standing")
+            out.facts[out[-1]] += ", " + said_r if said_r else ""
             continue
         within = v.get("within", 1)
         n2 = look.need(thing, within if how == "reach" else 0, True) if how in ("reach", "inside") else 0
@@ -611,14 +642,19 @@ def _options_new(look, g, gid, out, pairs, orders, only, ch, dist, sure, most, r
             said2, (bm2, r2, met2), v2 = res2
             ok = r2["moved"] and (how in ("reach", "inside") or met2) and not set(look.bad(r2)) - stuck
         if not ok:
-            out.facts[out[-1]] += ", no way to avoid it" + ("" if how in ("reach", "inside") and n2 is None else " this time")
+            said_r = route_words(look, "no_way" if how in ("reach", "inside") and n2 is None else "no_way_this_time")
+            out.facts[out[-1]] += ", " + said_r if said_r else ""
             continue
         n = 0 if how in ("away", "stay") else (v.get("need") or 0)
         n2 = n2 if how in ("reach", "inside") else r2["moved"]
-        out.facts[out[-1]] += ", " + (wording.say(rs, "avoid_longer", squares=f"{n2} {G.unit(look.g, n2)}") if n2 > n and how != "away" else wording.say(rs, "avoid_can"))
+        me = out[-1]
+        out.base[me] = out.facts[me]
+        said_r = route_words(look, "longer", squares=f"{n2} {G.unit(look.g, n2)}") if n2 > n and how != "away" else route_words(look, "can")
+        out.facts[me] += ", " + said_r if said_r else ""
         pairs[label(g, thing)] = look.avoid["text"].replace("{move}", label(g, thing))
         out.append(look.avoid["text"].replace("{move}", label(g, thing)))
         out.facts[out[-1]] = "; ".join(x for x in said2 if x)
+        out.fold[me] = route_words(look, "folded", facts=out.facts[out[-1]])
 
 
 def _fact(look, g, thing, n, dist, sure, most, rng, bm, r, met) -> str:
