@@ -37,7 +37,7 @@ def group_of(ruleset, state) -> dict | None:
     if not isinstance(state, dict):
         return None
     low = {str(k).lower(): v for k, v in (getattr(ruleset, "traits", {}) or {}).items()}
-    for t in state.get("traits") or []:
+    for t in (ruleset.traits_of(state) if hasattr(ruleset, "traits_of") else state.get("traits") or []):
         e = low.get(str(t).lower())
         if isinstance(e, dict) and isinstance(e.get("group"), dict):
             return e["group"]
@@ -50,9 +50,40 @@ def count_of(gd, state) -> int:
 
 
 def is_out(ruleset, state) -> bool:
-    """A group entity with no bodies left."""
+    """Out of play: a group entity with no bodies left, or a card's "Out of play when" holds."""
     gd = group_of(ruleset, state)
-    return bool(gd) and count_of(gd, state) <= 0
+    if gd and count_of(gd, state) <= 0:
+        return True
+    return out_by_card(ruleset, state)
+
+
+def out_by_card(ruleset, state) -> bool:
+    """A card they have (trait, condition, their kind) says "Out of play when …", and it holds."""
+    if not isinstance(state, dict) or not hasattr(ruleset, "data"):
+        return False
+    data = ruleset.data
+    ids = list(ruleset.traits_of(state)) if hasattr(ruleset, "traits_of") else list(state.get("traits") or [])
+    ids += [c for c in state.get("conditions") or [] if isinstance(c, str)]
+    whens = []
+    for sec in ("traits", "entities", "conditions"):
+        cards = data.get(sec) if isinstance(data.get(sec), dict) else {}
+        for t in ids:
+            c = cards.get(t)
+            for m in (c.get("modifiers") or []) if isinstance(c, dict) and isinstance(c.get("modifiers"), list) else []:
+                if isinstance(m, dict) and m.get("type") == "out" and m.get("when") is not None:
+                    whens.append(m["when"])
+    if not whens:
+        return False
+    import rules_engine as R
+    from ruleset import Action
+    ctx = R.ActionContext(ruleset, Action("out", {}), str(state.get("name") or ""), state)
+    for w in whens:
+        try:
+            if R.evaluate(w, ctx):
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def validate_group(where, gd) -> list[str]:
@@ -156,12 +187,71 @@ def with_trait(bm, trait) -> list:
     return [o for o in bm.get("objects") or [] if trait in (o.get("traits") or [])]
 
 
+# What a map object does comes from its traits' and kind's cards ("impassable", "blocks_sight",
+# "difficult", "holdable" modifiers), worked out by the game into bm["fx"] {object id: [...]}.
+# A map without it (older files, tests) reads the built-in trait words, and kind "objective" as holdable.
+OLD_FX = ("impassable", "blocks_sight", "difficult")
+MAP_FX = ("impassable", "blocks_sight", "difficult", "holdable")
+
+
+def fx(bm, o) -> set:
+    got = (bm.get("fx") or {}).get(o.get("id")) if isinstance(bm, dict) and "fx" in bm else None
+    if got is None:
+        got = [t for t in o.get("traits") or [] if t in OLD_FX] + (["holdable"] if o.get("kind") == "objective" else [])
+    return set(got) | set(o.get("_fx") or ())
+
+
+def with_fx(bm, effect) -> list:
+    return [o for o in bm.get("objects") or [] if effect in fx(bm, o)]
+
+
+def fx_cells(bm, effect) -> set:
+    return {c for o in with_fx(bm, effect) for c in _cells(o)}
+
+
+def is_a(o, kinds) -> bool:
+    """Does a map object count as one of `kinds`: its kind, or one of its traits ("objective")."""
+    kinds = [kinds] if isinstance(kinds, str) else kinds
+    return o.get("kind") in kinds or any(t in kinds for t in o.get("traits") or [])
+
+
+def hold_within(bm, o, rng):
+    """How close a side must stand to take it: its "Can be held" modifier's `within`, else the capture rule's."""
+    w = (bm.get("hold_within") or {}).get(o.get("id")) if isinstance(bm, dict) else None
+    return rng if w is None else w
+
+
+def avoid_cells(bm) -> set:
+    """The bad ground moves try not to cross (the ruleset's "avoid" trait, put in bm["avoid"] by the game)."""
+    return trait_cells(bm, bm.get("avoid") or "dangerous")
+
+
+def owner_of(o):
+    """Who holds a map object: the side on its holding condition ({"id": "held", "by": side});
+    older files: its "owner"."""
+    for c in o.get("conditions") or []:
+        if isinstance(c, dict) and c.get("by") is not None:
+            return c["by"]
+    return o.get("owner")
+
+
+def set_owner(o, side, cond="held"):
+    o.pop("owner", None)
+    keep = [c for c in o.get("conditions") or [] if not (isinstance(c, dict) and c.get("by") is not None)]
+    if side is not None:
+        keep.append({"id": cond or "held", "by": side})
+    if keep:
+        o["conditions"] = keep
+    else:
+        o.pop("conditions", None)
+
+
 def trait_cells(bm, trait) -> set:
     return {c for o in with_trait(bm, trait) for c in _cells(o)}
 
 
 def impassable(bm) -> set:
-    return trait_cells(bm, "impassable")
+    return fx_cells(bm, "impassable")
 
 
 def bodies_of(bm, name) -> list:
@@ -337,7 +427,7 @@ def move(bm, who, infos, mode, ref_cells=None, steps=0, direction="", charge=Non
     gd = info.get("group") or {}
     cells = bodies_of(bm, who)
     steps = max(0, int(steps))
-    hard, danger = trait_cells(bm, "difficult"), trait_cells(bm, "dangerous")
+    hard, danger = fx_cells(bm, "difficult"), avoid_cells(bm)
     memo = bm.get("_memo") if not charge else None       # (goals.py tries many moves from one spot)
     if memo is None:
         memo = {}
@@ -510,7 +600,7 @@ def sees(bm, a, b, infos) -> bool:
     A, B = bodies_of(bm, a), bodies_of(bm, b)
     people = {tuple(c) for n in bm["tokens"] if n not in (a, b)
               and ((infos.get(n) or {}).get("group") or {}).get("blocks_sight") for c in bodies_of(bm, n)}
-    things = [set(_cells(o)) for o in with_trait(bm, "blocks_sight")]
+    things = [set(_cells(o)) for o in with_fx(bm, "blocks_sight")]
     pairs = sorted(((G.distance(g, p, q), p, q) for p in A for q in B), key=lambda t: t[0])
     for _, p, q in pairs:
         line = [tuple(c) for c in G.line(g, p, q)[1:-1]]
@@ -644,7 +734,7 @@ class Board:
             if not b.go(name, "", distance, charge=charge)["contact"] and b.distance(name, charge) > 1:
                 return {}, {}
         side, take, contest = (self.infos.get(name) or {}).get("side"), {}, {}
-        owner = {o["name"]: o.get("owner") for o in self.bm["objects"]}
+        owner = {o["name"]: owner_of(o) for o in self.bm["objects"]}
         for obj, who in near_objectives(b.bm, self.infos, rng, trait, gone).items():
             if name in who:
                 them = [n for n in who if self.infos[n].get("side") != side]
@@ -659,7 +749,7 @@ class Board:
         if side is None:
             return 0
         keys = {side} | {i.get("side") for i in self.infos.values() if i.get("kind") in str(side).split("+")}
-        return sum(1 for o in self.bm["objects"] if o["kind"] == "objective" and o.get("owner") in keys)
+        return sum(1 for o in [*self.bm["objects"], *(self.bm.get("vips") or [])] if "holdable" in fx(self.bm, o) and owner_of(o) in keys)
 
     # -- looking ahead (for prompts and the actions panel) ---------------------
     def move_choices(self, name) -> list:
@@ -678,7 +768,7 @@ class Board:
             memo["zones"] = _zones(bm, name, self.infos)
         no_pass, no_end = memo["zones"]
         if tuple(lead) not in memo:
-            memo[tuple(lead)] = _reach(bm, lead, no_pass, trait_cells(bm, "difficult"), trait_cells(bm, "dangerous"), distance)
+            memo[tuple(lead)] = _reach(bm, lead, no_pass, fx_cells(bm, "difficult"), avoid_cells(bm), distance)
         cost, prev = memo[tuple(lead)]
         hit = [q for q in cost if goal_ok(q) and (q not in no_end or q == tuple(lead))]
         if not hit:
@@ -696,26 +786,29 @@ class Board:
         hit = [o["name"] for o in with_trait(self.bm, trait) if walked & set(_cells(o))]
         return ", " + self.say("crosses", objects=" and ".join(hit), trait=trait.replace("_", " ")) if hit else ""
 
-    def reachable(self, name, distance, kind=None, trait=None, within=1, beyond=None, most=None, held=True, contested=None, cap=None) -> list[str]:
+    def reachable(self, name, distance, kind=None, trait=None, within=None, beyond=None, most=None, held=True, contested=None, cap=None) -> list[str]:
         """What it can get to, nearest first: 'Objective 5 (7 squares, …)'. kind: a kind of object
         (objective…), "foes", "friends", or several, separated by commas; trait: objects with it.
         beyond: only what's further than that; most: at most so many of each kind; held=False: not
-        the objects its side holds already; contested: only those where foes stand (True) or don't (False)."""
+        the objects its side holds already; contested: only those where foes stand (True) or don't (False).
+        within: how close counts as reaching it; unsaid: a thing that can be held, as close as taking it
+        needs (its "Can be held" within), anything else 1."""
         g, out, cells, memo = G.grid_of(self.bm), [], self.area(name), {}
         side = (self.infos.get(name) or {}).get("side")
         kinds = [k.strip() for k in str(kind or "").split(",") if k.strip()]
-        things = [(o["kind"], o["name"], [list(c) for c in _cells(o)], o.get("owner")) for o in self.bm["objects"]
-                  if (not kinds or o["kind"] in kinds) and (not trait or trait in o["traits"]) and (kinds or trait)]
+        things = [(o["kind"], o["name"], [list(c) for c in _cells(o)], owner_of(o),
+                   within if within is not None else hold_within(self.bm, o, 1) if "holdable" in fx(self.bm, o) else 1)
+                  for o in self.bm["objects"] if (not kinds or is_a(o, kinds)) and (not trait or trait in o["traits"]) and (kinds or trait)]
         foes = set(self.foes(name))
         if contested is not None:
             at = self.foes_at(name, cap)
             things = [t for t in things if bool(at.get(t[1])) == contested]
-        things += [("foes" if n in foes else "friends", n, self.area(n), None) for n in self.bm["tokens"]
+        things += [("foes" if n in foes else "friends", n, self.area(n), None, 1 if within is None else within) for n in self.bm["tokens"]
                    if n != name and ("foes" if n in foes else "friends") in kinds]
-        for what, label, area, owner in things if cells else ():
+        for what, label, area, owner, reach in things if cells else ():
             if not held and owner and owner == side:
                 continue
-            near = max(within, 2) if what in ("foes", "friends") else within      # (nobody ends on someone)
+            near = max(reach, 2) if what in ("foes", "friends") else reach      # (nobody ends on someone)
             lead = min(cells, key=lambda c: min(G.distance(g, c, a) for a in area))
             if min(G.distance(g, lead, a) for a in area) - near > distance:
                 continue
@@ -743,7 +836,7 @@ class Board:
         mid = _mid(g, cells)
         lead = min(cells, key=lambda c: _far(g, c, mid))
         no_pass, no_end = _zones(bm, name, self.infos)
-        cost, prev = _reach(bm, lead, no_pass, trait_cells(bm, "difficult"), trait_cells(bm, "dangerous"), distance)
+        cost, prev = _reach(bm, lead, no_pass, fx_cells(bm, "difficult"), avoid_cells(bm), distance)
         found = {}
         for q, c in cost.items():
             if q in no_end:
@@ -803,29 +896,44 @@ def near_objectives(bm, infos, rng, trait=None, gone=()) -> dict:
     """{objective's name: [those who count for it: within `rng`, with `trait`]}; gone: as if these weren't there."""
     g, out = G.grid_of(bm), {}
     for o in bm.get("objects") or []:
-        if o["kind"] == "objective":
+        if "holdable" in fx(bm, o):
             cells = [list(c) for c in _cells(o)]
             out[o["name"]] = [n for n, i in infos.items() if n in bm["tokens"] and n not in gone and i.get("side") is not None
                               and (not trait or str(trait).lower() in i.get("traits", ()))
-                              and gap_between(g, bodies_of(bm, n), cells) <= rng]
+                              and gap_between(g, bodies_of(bm, n), cells) <= hold_within(bm, o, rng)]
     return out
 
 
 def capture(bm, infos, rng, trait=None) -> list:
     """Who holds each objective: a side with someone (with `trait`) within `rng` takes it; two
-    sides there: nobody's; nobody there: unchanged. Returns [(objective, side or None)] changed."""
+    sides there: nobody's; nobody there: unchanged. A unit takes only one at a time (the closest).
+    Returns [(objective, side or None)] changed."""
     g, out = G.grid_of(bm), []
-    for o in bm.get("objects") or []:
-        if o["kind"] != "objective":
+    for v in bm.get("vips") or []:
+        v.setdefault("_was", [dict(c) for c in v.get("conditions") or [] if isinstance(c, dict)])
+    found = []
+    for o in [*(bm.get("objects") or []), *(bm.get("vips") or [])]:
+        if "holdable" not in fx(bm, o):
             continue
-        cells = [list(c) for c in _cells(o)]
-        sides = {i.get("side") for n, i in infos.items() if n in bm["tokens"] and i.get("side") is not None
-                 and (not trait or str(trait).lower() in i.get("traits", ()))
-                 and gap_between(g, bodies_of(bm, n), cells) <= rng}
-        if not sides:
+        cells = [list(c) for c in (bodies_of(bm, o["token"]) if o.get("token") else _cells(o))]
+        if not cells:
             continue
+        near = {n: gap_between(g, bodies_of(bm, n), cells) for n, i in infos.items()
+                if n in bm["tokens"] and i.get("side") is not None and n != o.get("token")
+                and (not trait or str(trait).lower() in i.get("traits", ()))}
+        near = {n: d for n, d in near.items() if d <= hold_within(bm, o, rng)}
+        if near:
+            found.append((min(near.values()), o, near))
+    took = set()                               # one unit takes one objective at a time: the closest first
+    for _, o, near in sorted(found, key=lambda f: f[0]):
+        sides = {infos[n].get("side") for n in near}
         owner = next(iter(sides)) if len(sides) == 1 else None
-        if o.get("owner") != owner:
-            o["owner"] = owner
-            out.append((o["name"], owner))
+        if owner_of(o) == owner:
+            continue
+        if owner is not None:
+            if all(n in took for n in near):   # they've already taken another one with this move
+                continue
+            took.update(near)
+        set_owner(o, owner, bm.get("hold"))
+        out.append((o["name"], owner))
     return out

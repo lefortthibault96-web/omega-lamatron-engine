@@ -320,7 +320,7 @@ class _Look:
         self.round = self.after({**board.bm, "objects": self.closed(board.bm["objects"])})     # with that ground shut off
 
     def closed(self, objects) -> list:
-        return [{**o, "traits": [*o["traits"], "impassable"]} if id(o) in self.rings else o for o in objects]
+        return [{**o, "_fx": [*o.get("_fx", ()), "impassable"]} if id(o) in self.rings else o for o in objects]
 
     def bad(self, r) -> list:
         """The bad ground a move goes through."""
@@ -357,7 +357,7 @@ class _Look:
         if avoid:
             bm["objects"] = self.closed(src["objects"])
         elif careful:               # bad ground counts double, so a short way round is taken
-            bm["objects"] = [{**o, "traits": [*o["traits"], "difficult"]} if self.trait in o["traits"] else o for o in src["objects"]]
+            bm["objects"] = [{**o, "_fx": [*o.get("_fx", ()), "difficult"]} if self.trait in o["traits"] else o for o in src["objects"]]
         bm["_memo"] = self.memo[2 if avoid else careful]            # nobody has moved between one try and the next
         r = U.move(bm, self.name, self.board.infos, mode, ref, steps)
         del bm["_memo"]
@@ -374,7 +374,7 @@ class _Look:
             mid = U._mid(self.g, self.cells)
             lead = min(self.cells, key=lambda c: U._far(self.g, c, mid))
             no_pass, no_end = U._zones(bm, self.name, self.board.infos)
-            cost, _ = U._reach(bm, lead, no_pass, U.trait_cells(bm, "difficult"), U.trait_cells(bm, self.trait), steps)
+            cost, _ = U._reach(bm, lead, no_pass, U.fx_cells(bm, "difficult"), U.trait_cells(bm, self.trait), steps)
             self.reaches[steps, avoid] = ({q: c for q, c in cost.items() if q not in no_end or q == tuple(lead)}, lead)
         return self.reaches[steps, avoid]
 
@@ -529,8 +529,8 @@ def _things(look, g):
         out = [n for n in b.bm["tokens"] if n != look.name and look.side is not None and (b.infos.get(n) or {}).get("side") == look.side]
     else:
         out = [o["name"] for o in b.bm["objects"]
-               if (to[1:] in o["traits"] if to.startswith("#") else o["kind"] == to)
-               and (g.get("held", True) or o.get("owner") is None or o.get("owner") != look.side)]
+               if (to[1:] in o["traits"] if to.startswith("#") else U.is_a(o, to))
+               and (g.get("held", True) or U.owner_of(o) is None or U.owner_of(o) != look.side)]
         if isinstance(g.get("contested"), bool):              # only where foes stand too, or only where none do
             at = b.foes_at(look.name, (look.rs.data.get("battlemap") or {}).get("capture"))
             out = [n for n in out if bool(at.get(n)) == g["contested"]]
@@ -670,8 +670,8 @@ def _fact(look, g, thing, n, dist, sure, most, rng, bm, r, met) -> str:
     elif how == "away":
         bits.append(say("away", squares=sq(r['moved'])))
     o = next((o for o in bm["objects"] if o["name"] == thing), None)
-    if o and o.get("owner") is not None:
-        bits.append(say("yours") if o["owner"] == look.side else say("held_by_enemy"))
+    if o and U.owner_of(o) is not None:
+        bits.append(say("yours") if U.owner_of(o) == look.side else say("held_by_enemy"))
     b = look.after(bm)
     bits += _stakes(look, b, thing)
     foe = look.closest_foe(b, seen=rng is not None, like=thing)

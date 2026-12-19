@@ -222,6 +222,7 @@ def normalize(pid, d, rs=None) -> dict:
         "hints": [h for h in d.get("hints") or [] if isinstance(h, dict)] if isinstance(d.get("hints"), list) else [],
         "prompt": d.get("prompt") if isinstance(d.get("prompt"), str) and d.get("prompt") else None,   # builds its turns
         "must_act": must_act,
+        "plays": d.get("plays") if d.get("plays") in ("characters", "groups", "everyone") else "characters",   # who takes turns
         "comment": comment,
         "checkpoint": d.get("checkpoint") if d.get("checkpoint") in CHECKPOINTS else None,
         "victory": d.get("victory") if isinstance(d.get("victory"), dict) else {},
@@ -526,6 +527,8 @@ class PhaseMixin:
     def has_to_act(self, name) -> bool:
         """It's their go, in a phase where just talking isn't a go ("must_act")."""
         d, st = self.phase_now()
+        if self.is_out(name):                  # a go given while out of play (last words): talking is the go
+            return False
         return bool(d and d["must_act"] and (d["order"] == "free" or name == self._phase_current_name(st)))
 
     def may_comment(self, name) -> str:
@@ -687,9 +690,34 @@ class PhaseMixin:
         return self.ruleset.category_of(state) in d.get("members", {}).get(side, [side])
 
     def in_play(self) -> list[str]:
-        """Who can take a turn: in the scene, and not a group entity with nobody left."""
+        """Who can take a turn: in the scene and not out; the running phase says whether
+        characters, groups (factions) or everyone play."""
         here = set(self.present_names())
-        return [n for n in self.agent.character_names if n in here and not self.is_out(n)]
+        turns = getattr(self.ruleset, "takes_turns", lambda s: True)
+        isg = getattr(self.ruleset, "is_group", lambda s: False)
+        ents = getattr(self.ruleset, "entities", None) or {}
+        if not any(isinstance(e, dict) and e.get("is_group") for e in ents.values()):   # no factions: as before
+            return [n for n in self.agent.character_names if n in here and not self.is_out(n) and turns(self.state_for(n))]
+        try:
+            stamp = self.phase_path.stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_plays_cache", None)
+        if cached and cached[0] == stamp and cached[1] is self.ruleset:
+            plays = cached[2]
+        else:                                  # (read once per phase change: in_play is called often)
+            d, _ = self.phase_now()
+            plays = (d or {}).get("plays", "characters")
+            self._plays_cache = (stamp, self.ruleset, plays)
+        out = []
+        for n in self.agent.character_names:
+            st = self.state_for(n)
+            g = isg(st)
+            if g and plays == "characters" or not g and plays == "groups":
+                continue
+            if (g or n in here) and not self.is_out(n) and (g or turns(st)):
+                out.append(n)
+        return out
 
     def phase_candidates(self, d, st, side=None) -> list[str]:
         """Who of `side` (the one whose turn it is) can act now, most wanted first."""
@@ -868,7 +896,7 @@ class PhaseMixin:
         else:
             pick, why = random.choice(c["options"])["label"], ""
         line = self.result_line(c["prompt"], who, pick, why)
-        self.agent.append_to_active_scene(f"*{line}*")
+        self._write(f"*{line}*")
         console.print(f"[cyan]{escape(line)}[/cyan]")
         return self.phase_pick(pick, why=why)
 
@@ -877,6 +905,10 @@ class PhaseMixin:
         st["choosing"], st["told"], st["why"], st["decided"] = False, None, None, None
         while st.get("queue"):                     # someone was given an order: they act right away
             n = st["queue"].pop(0)
+            if n in (st.get("again") or []):       # one more go, whatever (their last words)
+                st["again"] = [x for x in st["again"] if x != n]
+                st["ordered"] = True
+                return n
             if n in self.in_play() and n not in st["done"]:
                 st["ordered"] = True
                 o = (st.get("orders") or {}).pop(n, None)
@@ -919,7 +951,7 @@ class PhaseMixin:
             left = [g for g in left if r[g] == max(r.values())]
             line = "Roll-off: " + ", ".join(f"{self.ruleset.category_name(g)} {v}" for g, v in r.items()) \
                 + (f". {self.ruleset.category_name(left[0])} goes first" if len(left) == 1 else ". Again")
-            self.agent.append_to_active_scene(f"*{line}.*")
+            self._write(f"*{line}.*")
             console.print(f"[cyan]{escape(line)}.[/cyan]")
         return left[0]
 
@@ -937,15 +969,19 @@ class PhaseMixin:
         self._set_active(name)
         return True
 
-    def phase_order_next(self, names, orders=None, by=None):
-        """An action told these characters to act next ("activate"); orders: {name: what to do}."""
+    def phase_order_next(self, names, orders=None, by=None, again=None):
+        """An action told these characters to act next ("activate"); orders: {name: what to do}.
+        again: those who act next even if they've acted this round or are out of play (last words)."""
+        again = set(again or ())
         d, st = self.phase_now()
         if d and d["order"] == "alternate":
             for n, label in (orders or {}).items():
                 o = self.order_from(n, label) if label else None
                 if o and n not in st["done"]:
                     st["orders"] = {**(st.get("orders") or {}), n: {**o, "by": by}}
-            st["queue"] = (st.get("queue") or []) + [n for n in names if n not in st["done"]]
+            st["queue"] = (st.get("queue") or []) + [n for n in names if n not in st["done"] or n in again]
+            if again:
+                st["again"] = list(dict.fromkeys([*(st.get("again") or []), *again]))
             self.save_phase(st)
         elif names:
             self._set_active(names[0])
@@ -956,8 +992,16 @@ class PhaseMixin:
         from ruleset import Action
         return value_of(self.ruleset, Action("victory", {}), spec, "", {}, side=side)
 
+    def _write(self, text, d=None):
+        """A line of the phase machinery into the scene, marked with the phase that wrote it (web UI: right-click → its rule)."""
+        pid = (d or {}).get("id") if isinstance(d, dict) else None
+        if not pid:
+            st = self.load_phase()
+            pid = st.get("id") if isinstance(st, dict) else None
+        self.agent.append_to_active_scene(text, src=f"phase:{pid}" if pid else None)
+
     def _announce(self, line):
-        self.agent.append_to_active_scene(f"**{line}**")
+        self._write(f"**{line}**")
         console.print(f"[bold green]{escape(line)}[/bold green]")
 
     def _check_lost(self, d, st, spec=None, mark=None) -> bool:
@@ -1045,7 +1089,7 @@ class PhaseMixin:
         if d["mode"] and d["mode"] != self.current_submode:
             self.set_submode(d["mode"])
         self.save_phase(st)
-        self.agent.append_to_active_scene(f"*— {d['name']} —*")
+        self._write(f"*— {d['name']} —*", d)
         console.print(f"[bold cyan]Phase: {escape(d['name'])}[/bold cyan]")
         if self._run_hooks(d, st, "phase_start"):
             return
@@ -1123,7 +1167,7 @@ class PhaseMixin:
             self._phase_end(d, st, marked=True)
             return
         st["round"] += 1
-        self.agent.append_to_active_scene(f"*— {d['name']}, round {st['round']}" + (f" of {rounds}" if rounds else "") + " —*")
+        self._write(f"*— {d['name']}, round {st['round']}" + (f" of {rounds}" if rounds else "") + " —*", d)
         console.print(f"[cyan]{escape(d['name'])}: round {st['round']}[/cyan]")
         self._round_begin(d, st)
 
@@ -1319,7 +1363,7 @@ class PhaseMixin:
                 self.save_phase(st)
             return False
         if t == "write" and e.get("text"):
-            self.agent.append_to_active_scene(f"*{e['text']}*")
+            self._write(f"*{e['text']}*", d)
             console.print(f"[cyan]{escape(e['text'])}[/cyan]")
         elif t == "checkpoint":
             self._checkpoint_once()
@@ -1338,6 +1382,9 @@ class PhaseMixin:
                 self.spawn_at(e["what"], n, where)
         elif t == "use_action":
             self._hook_action({"action": e["action"], "against": e.get("against")}, e["actor"])
+        elif t == "end_phase" and not st.get("ending"):      # "End this phase now": its next one starts
+            self._phase_end(d, st)
+            return True
         return False
 
     def run_steps(self, d, st, steps, who=None, event="", place=None):
@@ -1501,7 +1548,7 @@ class PhaseMixin:
             labels = [c["label"] for c in h["choices"]]
             pick, why = self._ask_character(name, subst(h["text"]), labels)
             line = f"*{name} chooses: {pick}.*" + (f" ({why})" if why else "")
-            self.agent.append_to_active_scene(line)
+            self._write(line)
             console.print(f"[cyan]{escape(name)} chooses: {escape(pick)}[/cyan]")
             c = next(c for c in h["choices"] if c["label"] == pick)
             self._run_lines(d, [subst(x) for x in c["lines"]], name)
@@ -1519,7 +1566,7 @@ class PhaseMixin:
                 if handler:
                     handler.execute(self, arg)
             else:
-                self.agent.append_to_active_scene(f"*{line}*")
+                self._write(f"*{line}*", d)
 
     def _hook_action(self, h, name):
         rs = self.ruleset

@@ -71,8 +71,12 @@ def validate(rs) -> list[str]:
         if not isinstance(st, dict):
             out.append(f"{where}: stats must be name → value")
             return
+        kind = (rs.entities or {}).get(st.get("kind")) if isinstance(st.get("kind"), str) else None
+        own = ((kind.get("stats") or {}) if kind and kind.get("is_group") else rs.sheet_fields)
         for k in st:
-            if str(k).split(".")[0] not in rs.sheet_fields:
+            if k == "kind" and kind:
+                continue
+            if str(k).split(".")[0] not in own:
                 out.append(f"{where}: no stat {k} in the sheet")
     def kit(where, ids):
         if ids is None:
@@ -139,7 +143,14 @@ class BattlesMixin:
         used = {c["name"].lower() for c in list_characters(root)}
         new = _free_name(name, base, used)
         path = _path(root, new, "table")
-        state = rs.default_state(group if group in rs.categories else None)
+        kind = (rs.entities or {}).get((p.get("stats") or {}).get("kind"))
+        if isinstance(kind, dict) and kind.get("is_group"):      # a faction: its own kind's stats, not the sheet's
+            state = {"category": group if group in rs.categories else rs.default_category, "conditions": [], "traits": []}
+            for k, f in (kind.get("stats") or {}).items():
+                if isinstance(f, dict) and "default" in f:
+                    state[k] = json.loads(json.dumps(f["default"]))
+        else:
+            state = rs.default_state(group if group in rs.categories else None)
         state.update(json.loads(json.dumps(p.get("stats") or {})))
         for k, v in (changes or {}).items():
             state[k] = v
@@ -157,6 +168,58 @@ class BattlesMixin:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(join_frontmatter(fm, f"## Description\n{p.get('description') or base}\n"), encoding="utf-8")
         return new
+
+    # -- a list's entries come into play (rules_engine.BRING_IN) ---------------------
+    def bring_in(self, owner, entries, where="", near="") -> list[str]:
+        """Each entry ({"profile", "name"?, "items"?, other stats…}) becomes a sheet of the owner's
+        group, placed on the battle map: inside an object called `where` or with that trait/effect,
+        else next to `near`, else where the group is. Returns the names made."""
+        rs = self.ruleset
+        ost = self.state_for(owner) if owner else None
+        group = rs.category_of(ost) if isinstance(ost, dict) else None
+        profiles = rs.data.get("profiles") or {}
+        made = []
+        for e in entries or []:
+            e = e if isinstance(e, dict) else {"profile": e}
+            pid = e.get("profile")
+            if pid not in profiles:
+                continue
+            extra = {k: v for k, v in e.items() if k not in ("profile", "name", "items")}
+            back = e.get("name") if e.get("name") in self.agent.character_names and self.is_out(e["name"]) else None
+            if back:                           # someone out of play comes back: their profile's stats again
+                fresh = json.loads(json.dumps(profiles[pid].get("stats") or {}))
+                self._edit_state(back, "back", lambda s, f=fresh, x=extra: s.update({**f, **x}))
+                made.append(back)
+                continue
+            made.append(self._new_unit(pid, group, e.get("name"), extra, "", e.get("items")))
+        if not made:
+            return []
+        self.reload_characters()
+        data, key = self.load_battles(), self.battle_key()
+        if key not in data["maps"] or not data["maps"][key].get("on"):
+            return made
+        bm = self.battle_map(key, data)
+        cells = []
+        if where:
+            objs = [o for o in bm["objects"] if o.get("name") == where or U.is_a(o, where) or where in U.fx(bm, o)]
+            cells = [c for o in objs for c in B.cells_of_obj(o)]
+        if not cells and near and near in bm["tokens"]:
+            cells = [bm["tokens"][near]]
+        if not cells:
+            mine = [xy for n, xy in bm["tokens"].items()
+                    if rs.category_of(self.state_for(n) or {}) == group]
+            cells = mine[:1]
+        infos = self.unit_infos(made)
+        taken = {tuple(xy) for xy in bm["tokens"].values()}
+        for i, n in enumerate(made):
+            free = [c for c in cells if tuple(c) not in taken and not B.blocked(bm, c[0], c[1])]
+            at = free[i % len(free)] if free else B.free_square(bm, near=cells[0] if cells else None)
+            bm["tokens"][n] = list(at)
+            taken.add(tuple(at))
+            U.reconcile(bm, {n: infos[n]})
+        self._put_map(data, key, bm)
+        self.save_battles(data)
+        return made
 
     # -- your own troops -----------------------------------------------------------
     def _reserve_dir(self):
@@ -339,6 +402,8 @@ class BattlesMixin:
         bm = B.normalize_map(bm)
         infos = self.unit_infos([n for n, _ in names])
         for n, at in names:                    # one after the other: each group forms up around its square
+            if self.ruleset.is_group(self.state_for(n) or {}):
+                continue                       # a faction isn't on the map
             at = [at[0] - 1, at[1] - 1] if at else None
             bm["tokens"][n] = B.free_square(bm, near=at)
             U.reconcile(bm, {n: infos[n]})

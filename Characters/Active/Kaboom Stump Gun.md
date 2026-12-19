@@ -5,7 +5,7 @@ profile: stump_gun
 turnip28:
   category: blue
   models: 1
-  panic: 2
+  panic: 0
   move: 0
   attacks: 3
   inaccuracy: 6
@@ -15,14 +15,15 @@ turnip28:
   smoke: 0
   range: 60
   command: 0
-  leash: 6
+  leash: 0
   weapon: ''
-  commander: King Henry The Magnificent
-  conditions: [powder_smoke, acted]
+  commander: ''
+  conditions: []
   traits: [coherency, follower, stump_gun, immovable]
   follow: ''
   items:
     Black Powder Weapons: {item: black_powder, equipped: true}
+  last_scene: ''
 battle: long_march
 battle_unit: 12
 ---

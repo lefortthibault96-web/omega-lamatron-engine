@@ -31,6 +31,11 @@ SPACE_SOURCE = lambda role, names: None   # noqa: E731
 # The battle map (units.Board) an action sees, made by the game for the one acting; None: no map.
 BOARD_SOURCE = lambda actor: None   # noqa: E731
 STATE_SOURCE = lambda name: None   # noqa: E731   (a character's stats, by name: "retarget")
+# The group entity (faction) someone belongs to, by name (themselves if they are one), or None: "side.…".
+GROUP_OF = lambda name: None   # noqa: E731
+GROUP_NAMES = lambda: []   # noqa: E731   (every group entity at the table)
+# Bring a list's entries into play: (owner name, [entries], where, near) -> [names made]. Set by the game.
+BRING_IN = lambda owner, entries, where, near: []   # noqa: E731
 # The running phase, as values formulas read (phase.id, phase.round, phase.last_turn…): () -> dict, or None (no phase).
 PHASE_SOURCE = lambda: None   # noqa: E731
 # Who a "list" spec can list: (asker) -> [{"name", "state", "relation" ("friend"/"foe"/None), "group", "description"}].
@@ -182,10 +187,28 @@ class ActionContext:
         return self._board
 
     def who(self, role):
-        """A role (actor, target, self) or a name → the name."""
+        """A role (actor, target, self, side) or a name → the name."""
         if role == "self" and self.self_stack:
             role = self.self_stack[-1]
+        if role == "side":
+            self.side_state()
         return self.names.get(role) or role
+
+    def side_state(self):
+        """The actor's group entity (their faction), loaded once; changes to it are saved with the action."""
+        if "side" not in self.states:
+            name = GROUP_OF(self.names.get("actor"))
+            role = next((r for r in ("actor", "target") if name and self.names.get(r) == name), None)
+            if role:
+                st = self.states.get(role)
+            else:
+                st = copy.deepcopy(STATE_SOURCE(name)) if name else None
+                if isinstance(st, dict):
+                    self.others[name] = st
+            self.states["side"] = st if isinstance(st, dict) else None
+            if name:
+                self.names["side"] = name
+        return self.states["side"]
 
     # -- DM questions --------------------------------------------------
     def ask(self, key, prompt, kind="number", default=None, choices=None):
@@ -395,6 +418,11 @@ class ActionContext:
             if not self.self_stack:
                 raise _Missing(path)
             root = self.self_stack[-1]
+        if root in ("entry", "option") and isinstance(self.vars.get(root), dict):   # a list entry being read
+            obj = self.vars[root]
+            for part in rest:                  # (a value the entry doesn't have: none)
+                obj = obj.get(part) if isinstance(obj, dict) else None
+            return obj
         if root in ("actor", "target"):
             if rest == ["name"]:
                 return self.names[root]
@@ -409,6 +437,12 @@ class ActionContext:
                 return obj
             if root in self.fill and rest:
                 return self._get_or_fill(root, obj, rest)
+        elif root == "side":                   # the actor's faction (a group entity)
+            obj = self.side_state()
+            if obj is None:
+                raise _Missing(path)
+            if rest == ["name"]:
+                return self.names.get("side")
         elif root == "params":
             if not rest:
                 raise _Missing(path)
@@ -434,9 +468,20 @@ class ActionContext:
                 return self.names.get(root) or root
         else:
             raise _Missing(path)
-        for part in rest:
+        for i, part in enumerate(rest):
             obj = _get_key(obj, part)
+            if i < len(rest) - 1 and isinstance(obj, str) and obj and self._is_link(part):
+                if rest[i + 1] == "name":          # a link: actor.commander.command reads the one it points at
+                    return obj
+                linked = _state_by_name(self, obj)
+                if linked is None:
+                    raise _Missing(path)
+                obj = linked
         return obj
+
+    def _is_link(self, field):
+        fdef = _ci_get(getattr(self.ruleset, "sheet_fields", None) or {}, field)
+        return isinstance(fdef, dict) and fdef.get("type") == "link"
 
     def _get_or_fill(self, root, state, rest):
         """Read a stat; if a filled-in-during-play sheet doesn't have it yet, ask once and keep it."""
@@ -496,6 +541,8 @@ class ActionContext:
             return self.space(who)
         if who == "reactor":
             return self.states.get("reactor")
+        if who == "side":
+            return self.side_state()
         if who not in ("actor", "target"):
             raise RuleError(f"modify target must be 'actor', 'target', 'reactor', 'place', 'target_place' or 'world', not {who!r}")
         return self.states[who]
@@ -657,7 +704,7 @@ def modifier_parts(ctx, who, key, depth=0, with_percent=False):
     found = []
     for list_key, catalog in (("conditions", ctx.ruleset.conditions),
                               ("traits", getattr(ctx.ruleset, "traits", {}) or {})):
-        for name in state.get(list_key) or []:
+        for name in (ctx.ruleset.traits_of(state) if list_key == "traits" and hasattr(ctx.ruleset, "traits_of") else state.get(list_key) or []):
             entry = _ci_get(catalog, name)
             mods = entry.get("modifiers") if isinstance(entry, dict) else None
             if isinstance(mods, dict):
@@ -802,6 +849,32 @@ def evaluate(spec, ctx: ActionContext, depth=0):
     if t == "dice_pool":
         return _dice_pool(spec, ctx, ev)
 
+    if t == "choose":                  # pick one option from a list; who decides: the player, their model, the GM or a table
+        return _choose(spec, ctx, ev)
+
+    if t == "rules_hold":              # do their "Must hold" rules hold? (who: a role/name, or "groups": every faction)
+        whom = str(ev(spec.get("who", "actor")))
+        names = list(GROUP_NAMES()) if whom == "groups" else [ctx.who(whom)]
+        when = spec.get("when") or None
+        return all(not broken_rules(ctx.ruleset, n, _state_by_name(ctx, n), when) for n in names if n)
+
+    if t == "bring_in":                # each entry of a list becomes someone at the table, placed on the map
+        path, items = _list_at(spec, ctx, ev)
+        owner = ctx.who(path.split(".")[0]) if path.split(".")[0] in ("actor", "target", "side") else ctx.names.get("actor")
+        if spec.get("if") is not None:
+            items = [e for e in items if _entry_fits(spec, ctx, ev, e)]
+        made = BRING_IN(owner, items, str(ctx.render(str(ev(spec.get("where", "")) or ""))),
+                        str(ctx.render(str(ev(spec.get("near", "")) or ""))))
+        if made:
+            ctx.logs.append(f"Brought in: {', '.join(made)}")
+        return made
+
+    if t == "in_list":                 # read a list stat: how many entries fit, a total, or the entries
+        return _in_list(spec, ctx, ev)
+
+    if t in ("add_to_list", "remove_from_list"):
+        return _change_list(t, spec, ctx, ev)
+
     if t == "repeat":
         # The steps again and again: at least once, until the condition holds (or `max` times).
         most = int(_num(ev(spec.get("max", 20))))
@@ -905,6 +978,7 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         name = ctx.who(str(ev(spec.get("target", "target"))))
         ctx.effects.append({"kind": "activate", "who": spec.get("target", "target"), "name": name, "manual": False,
                             "order": ev(spec["order"]) if spec.get("order") is not None else None,
+                            "again": str(ev(spec.get("again", ""))).lower() in ("true", "yes", "1"),
                             "text": f"{name} acts next"})
         return name
 
@@ -1027,6 +1101,12 @@ def evaluate(spec, ctx: ActionContext, depth=0):
                 after = max(_num(ev(spec["min"])), after)
             if "max" in spec:
                 after = min(_num(ev(spec["max"])), after)
+        fdef = (getattr(ctx.ruleset, "sheet_fields", None) or {}).get(path) if len(parts) == 1 else None
+        if isinstance(fdef, dict) and isinstance(after, (int, float)) and not isinstance(after, bool):
+            if fdef.get("min") is not None:           # the stat's own limits ("never below / above"), whatever changes it
+                after = max(_num(fdef["min"]), after)
+            if fdef.get("max") is not None:
+                after = min(_num(fdef["max"]), after)
         try:
             _set_path(state, parts, after)
         except _Missing:
@@ -1037,19 +1117,20 @@ def evaluate(spec, ctx: ActionContext, depth=0):
                             "op": op, "before": before, "after": after, "manual": False})
         return after
 
-    if t in ("add_condition", "remove_condition"):
+    if t in ("add_condition", "remove_condition", "add_trait", "remove_trait"):
         who = ctx.render(spec.get("target", "actor"))
-        cond = str(ev(spec.get("condition")))
+        trait = t.endswith("_trait")
+        cond = str(ev(spec.get("trait" if trait else "condition")))
         state = ctx.state_of(who)
         name = ctx.names.get(who) or who
         if state is None:
             ctx.effects.append({"who": who, "name": name, "kind": t, "condition": cond,
                                 "manual": True})
             return None
-        conds = state.setdefault("traits" if who in SPACE_ROLES else "conditions", [])
-        if t == "add_condition" and cond not in conds:
+        conds = state.setdefault("traits" if (trait or who in SPACE_ROLES) else "conditions", [])
+        if t.startswith("add_") and cond not in conds:
             conds.append(cond)
-        elif t == "remove_condition" and cond in conds:
+        elif t.startswith("remove_") and cond in conds:
             conds.remove(cond)
         else:
             return cond                     # nothing changed: nothing to report
@@ -1150,11 +1231,14 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         if kind == "equipped":      # has a working item in that slot
             _k, e = itm.equipped_in(ctx.ruleset, state, name)
             return e is not None and not itm.state_of(itm.definition(ctx.ruleset, e), e)[2]
-        items = state.get("traits" if kind == "trait" or who in SPACE_ROLES else "conditions") or []
+        if kind == "trait" and who not in SPACE_ROLES and hasattr(ctx.ruleset, "traits_of"):
+            items = ctx.ruleset.traits_of(state)
+        else:
+            items = state.get("traits" if kind == "trait" or who in SPACE_ROLES else "conditions") or []
         return any(str(i).lower() == name.lower() for i in items)
 
     if t == "item_stat":
-        # A stat of the item someone has equipped in a slot (scaled by its durability).
+        # A stat of the item someone has equipped in a slot.
         who = ctx.render(spec.get("target", "actor"))
         slot = str(ctx.render(spec.get("slot", "")))
         st_name = str(ctx.render(spec.get("stat", "")))
@@ -1170,31 +1254,6 @@ def evaluate(spec, ctx: ActionContext, depth=0):
         if v is None or v == "":
             return ev(spec["default"]) if has_default else 0
         return v
-
-    if t == "wear":
-        # Lower the durability of the item in a slot.
-        who = ctx.render(spec.get("target", "actor"))
-        slot = str(ctx.render(spec.get("slot", "")))
-        amount = _num(ev(spec.get("amount", 1)))
-        state = ctx.state_of(who)
-        name = ctx.names.get(who) or who
-        if state is None:
-            if amount:
-                ctx.effects.append({"kind": "note", "manual": True,
-                                    "text": f"⚠ {name}'s {slot} takes {amount:g} wear (no sheet — track it yourself)"})
-            return None
-        key, entry = itm.equipped_in(ctx.ruleset, state, slot)
-        if entry is None or amount <= 0:
-            return None
-        d = itm.definition(ctx.ruleset, entry)
-        before = itm.current_durability(d, entry)
-        if before is None:
-            return None                       # indestructible
-        after = max(0, before - amount)
-        entry["durability"] = int(after) if float(after).is_integer() else after
-        ctx.effects.append({"kind": "note", "manual": False,
-                            "text": itm.describe_change(name, key, d, before, after, entry)})
-        return after
 
     if t == "disarm":
         # Take the item out of someone's slot: to the ground, to the actor, or back in their bag.
@@ -1428,7 +1487,7 @@ def reactions_label(ctx) -> str:
     return reactions.card_label(ctx.ruleset, *ctx.reaction_card)
 
 
-PHASE_STEPS = ("for_each", "write", "checkpoint", "declare_winner", "end_if_lost", "spawn", "use_action", "set_rounds", "next_phase")
+PHASE_STEPS = ("for_each", "write", "checkpoint", "declare_winner", "end_if_lost", "spawn", "use_action", "set_rounds", "next_phase", "end_phase")
 
 
 # ----------------------------------------------------------------------
@@ -1437,7 +1496,8 @@ PHASE_STEPS = ("for_each", "write", "checkpoint", "declare_winner", "end_if_lost
 def _dice_pool(spec, ctx, ev):
     """Roll `count` dice, count the successes: each die that shows `at_least` or more.
     A 1 always fails. at_least above the sides ("7+"): with `beyond`, a die on its highest face is
-    rolled again and succeeds on `beyond` or more; without it, nothing succeeds.
+    rolled again and succeeds on `beyond` or more (default: the ruleset's "dice": {"improbable": N});
+    without either, nothing succeeds.
     `ones`: a variable that remembers how many dice showed an unmodified 1."""
     count = int(_num(ev(spec.get("count", 1))))
     sides = int(_num(ev(spec.get("sides", 6))))
@@ -1446,8 +1506,11 @@ def _dice_pool(spec, ctx, ev):
         raise RuleError(f"unreasonable dice: {count}d{sides}")
     rolls = [ctx.rng.randint(1, sides) for _ in range(max(0, count))]
     need = max(2, need)
-    if need > sides and spec.get("beyond") is not None:
-        again = _num(ev(spec["beyond"]))
+    beyond = spec.get("beyond")
+    if beyond is None and isinstance(getattr(ctx.ruleset, "data", None), dict):   # the ruleset's own rule for "7+"
+        beyond = (ctx.ruleset.data.get("dice") or {}).get("improbable")
+    if need > sides and beyond is not None:
+        again = _num(ev(beyond))
         second = [ctx.rng.randint(1, sides) for r in rolls if r == sides]
         hits = sum(1 for r in second if r >= again)
         shown = f"{sides}, then ≥{again:g}" + (f" on {second}" if second else "")
@@ -1456,10 +1519,189 @@ def _dice_pool(spec, ctx, ev):
         shown = f"≥{need:g}"
     if spec.get("ones"):
         ctx.vars[str(spec["ones"])] = sum(1 for r in rolls if r == 1)
+        if ctx.frames:                   # "when ones is known": a card may change it (Marsh Born)
+            import reactions
+            reactions.fire(ctx, "value:" + str(spec["ones"]), 0)
     if count > 0:
         ctx.rolls.append({"label": ctx.render(spec.get("label", "dice")), "formula": f"{count}d{sides} {shown}",
                           "rolls": rolls, "total": hits, "pool": True})
     return hits
+
+
+def list_entry_view(ruleset, entry) -> dict:
+    """An entry of a list stat as rules read it ({entry.…}): its own values, plus, when it names a
+    profile, that profile's name, traits and stats (entry.traits, entry.models…)."""
+    e = dict(entry) if isinstance(entry, dict) else {"value": entry, "name": str(entry)}
+    prof = ((getattr(ruleset, "data", None) or {}).get("profiles") or {}).get(e.get("profile")) if e.get("profile") else None
+    if isinstance(prof, dict):
+        for k, v in (prof.get("stats") or {}).items():
+            e.setdefault(k, v)
+        e.setdefault("name", prof.get("name") or e["profile"])
+        e["traits"] = list(prof.get("traits") or []) + [t for t in e.get("traits") or [] if t not in (prof.get("traits") or [])]
+        e.setdefault("items", list(prof.get("items") or []))
+    e.setdefault("traits", [])
+    return e
+
+
+def _list_at(spec, ctx, ev):
+    path = str(ctx.render(str(spec.get("list", ""))))
+    try:
+        v = ctx.resolve_path(path)
+    except _Missing:
+        v = None
+    return path, v if isinstance(v, list) else []
+
+
+def _entry_fits(spec, ctx, ev, entry) -> bool:
+    if spec.get("if") is None:
+        return True
+    was = ctx.vars.get("entry", _NOSET)
+    ctx.vars["entry"] = list_entry_view(ctx.ruleset, entry)
+    try:
+        return bool(ev(spec["if"]))
+    finally:
+        if was is _NOSET:
+            ctx.vars.pop("entry", None)
+        else:
+            ctx.vars["entry"] = was
+
+
+def _in_list(spec, ctx, ev):
+    _, items = _list_at(spec, ctx, ev)
+    fit = [e for e in items if _entry_fits(spec, ctx, ev, e)]
+    give = spec.get("give", "count")
+    if give == "count":
+        return len(fit)
+    if give == "total":
+        f = str(spec.get("field") or "")
+        return sum(_num(list_entry_view(ctx.ruleset, e).get(f) or 0) for e in fit)
+    if give == "names":
+        return [list_entry_view(ctx.ruleset, e).get("name") for e in fit]
+    return fit
+
+
+def _change_list(t, spec, ctx, ev):
+    """Add an entry to a list stat, or remove the entries that fit."""
+    path, items = _list_at(spec, ctx, ev)
+    parts = path.split(".")
+    who, field = (parts[0], parts[1:]) if parts and parts[0] in ("actor", "target", "self", "side") else ("actor", parts)
+    state = ctx.state_of(who)
+    if state is None or not field:
+        raise RuleError(f"{t}: no list {path!r}")
+    items = list(items)
+    if t == "add_to_list":
+        raw = spec.get("entry")
+        if isinstance(raw, dict) and "type" not in raw:     # a plain entry: its values worked out, texts filled in
+            entry = {k: (ctx.render(v) if isinstance(v, str) else ev(v)) for k, v in raw.items()}
+        else:
+            entry = ev(raw)
+        items.append(entry)
+        said = (list_entry_view(ctx.ruleset, entry).get("name") if isinstance(entry, dict) else entry)
+    else:
+        keep = [e for e in items if not _entry_fits(spec, ctx, ev, e)]
+        said = f"{len(items) - len(keep)} removed"
+        items = keep
+    try:
+        _set_path(state, field, items)
+    except _Missing:
+        raise RuleError(f"{ctx.names.get(who) or who} has no {'.'.join(field)!r} on their sheet")
+    if t == "add_to_list" or len(items) != len(_list_at(spec, ctx, ev)[1]):
+        ctx.effects.append({"who": who, "name": ctx.names.get(who) or who, "kind": "note", "manual": False,
+                            "text": f"{ctx.names.get(who) or who}: {'.'.join(field)} {'+' if t == 'add_to_list' else '−'} {said}"})
+    return items
+
+
+def _choose_options(spec, ctx, ev) -> list:
+    """[(label, entry)] the options of a "choose" step, before the rules filter them."""
+    src = spec.get("from", "profiles")
+    data = getattr(ctx.ruleset, "data", None) or {}
+    if src in ("profiles", "items", "traits", "conditions", "entities"):
+        cat = data.get(src) or {}
+        key = {"profiles": "profile", "items": "item", "entities": "kind"}.get(src, src[:-1])
+        opts = [(str((d or {}).get("name") or k) if isinstance(d, dict) else str(k), {key: k}) for k, d in cat.items()]
+    else:
+        v = ev(src)
+        v = v if isinstance(v, list) else [x.strip() for x in str(v or "").split(",") if x.strip()]
+        opts = [(str(list_entry_view(ctx.ruleset, x).get("name")) if isinstance(x, dict) else str(x), x) for x in v]
+    out = []
+    for label, entry in opts:
+        if spec.get("if") is None:
+            out.append((label, entry))
+            continue
+        was = ctx.vars.get("option", _NOSET)
+        ctx.vars["option"] = list_entry_view(ctx.ruleset, entry)
+        try:
+            if ev(spec["if"]):
+                out.append((label, entry))
+        except (RuleError, _Missing):
+            pass
+        finally:
+            if was is _NOSET:
+                ctx.vars.pop("option", None)
+            else:
+                ctx.vars["option"] = was
+    return out
+
+
+def _keeps_rules(spec, ctx, ev, entry) -> bool:
+    """Would adding `entry` to the list keep every "Must hold" rule of its owner that holds now?"""
+    path = str(ctx.render(str(spec.get("add_to") or "")))
+    parts = path.split(".")
+    who, field = (parts[0], parts[1:]) if parts and parts[0] in ("actor", "target", "self", "side") else ("actor", parts)
+    state = ctx.state_of(who)
+    if not isinstance(state, dict) or not field:
+        return True
+    name = ctx.names.get(who) or who
+    key = lambda k, r: (k, json.dumps(r.get("if"), sort_keys=True, default=str))   # noqa: E731
+    before_ids = {key(k, r) for k, r in broken_rules(ctx.ruleset, name, state)}
+    trial = copy.deepcopy(state)
+    try:
+        cur = trial
+        for p in field[:-1]:
+            cur = cur.setdefault(p, {})
+        cur[field[-1]] = list(cur.get(field[-1]) or []) + [entry]
+    except (AttributeError, TypeError):
+        return True
+    after_ids = {key(k, r) for k, r in broken_rules(ctx.ruleset, name, trial)}
+    return after_ids <= before_ids               # nothing that held breaks
+
+
+def _choose(spec, ctx, ev):
+    opts = _choose_options(spec, ctx, ev)
+    if spec.get("add_to"):                       # a choice that would break a rule that holds now isn't offered
+        opts = [(l, e) for l, e in opts if _keeps_rules(spec, ctx, ev, e)]
+    if not opts:
+        return ""
+    labels = [l for l, _ in opts]
+    name = ctx.who(str(ev(spec.get("who", "actor"))))
+    text = str(ctx.render(spec.get("question", "Choose one")))
+    if spec.get("add_to"):                       # what's still missing, said with the question
+        path = str(ctx.render(str(spec["add_to"])))
+        owner = path.split(".")[0] if path.split(".")[0] in ("actor", "target", "side") else "actor"
+        st = ctx.state_of(owner)
+        unmet = [r.get("says") for _, r in broken_rules(ctx.ruleset, ctx.names.get(owner) or owner, st) if r.get("says")]
+        if unmet:
+            text += "\nStill to meet: " + "; ".join(unmet) + "."
+    if ctx.ask_fn is None:
+        pick = labels[0]
+    else:
+        mode = spec.get("answers") or ctx.answer_mode or ((getattr(ctx.ruleset, "data", None) or {}).get("answers"))
+        if mode == "table":
+            pick = _table_pick(ctx, spec.get("table") or ctx.answer_table, labels)
+        elif mode == "gm":
+            pick = None
+        else:
+            pick = CHARACTER_PICKS(name, text, labels, spec.get("prompt"), None, mode=mode if mode in ("full", "reasoning") else None)
+        if pick not in labels:
+            pick = ctx.ask(f"choose:{name}:{spec.get('question', '')}", f"{name}: {text}", "choice", None, labels)
+    entry = next(e for l, e in opts if l == pick)
+    ctx.logs.append(f"{name} chooses: {pick}")
+    if spec.get("save_as"):                      # its name ({pick}); the entry itself as {pick_entry.…}
+        ctx.vars[str(spec["save_as"])] = pick
+        ctx.vars[str(spec["save_as"]) + "_entry"] = list_entry_view(ctx.ruleset, entry) if isinstance(entry, dict) else entry
+    if spec.get("add_to"):
+        _change_list("add_to_list", {"list": spec["add_to"], "entry": entry}, ctx, lambda v: v)
+    return pick
 
 
 def _ask_board(spec, ctx, ev):
@@ -1516,7 +1758,7 @@ def _ask_board(spec, ctx, ev):
     if ask == "reachable":
         num = lambda k: None if spec.get(k) is None else _num(ev(spec[k]))                 # noqa: E731
         return ", ".join(board.reachable(a, int(num("distance") or 0), spec.get("kind"), spec.get("trait"),
-                                         1 if num("within") is None else num("within"), num("beyond"), num("most"),
+                                         None if num("within") is None else num("within"), num("beyond"), num("most"),
                                          spec.get("held") is None or bool(ev(spec["held"])),
                                          None if spec.get("contested") is None else bool(ev(spec["contested"])),
                                          (ctx.ruleset.data.get("battlemap") or {}).get("capture")))
@@ -1537,7 +1779,8 @@ def _board_more(ask, board, a, b, ctx):
     side = (board.infos.get(a) or {}).get("side")
     if ask == "held":
         o = next((o for o in board.bm["objects"] if o["name"].lower() == str(b).lower()), None)
-        owner = o.get("owner") if o else None
+        import units as U
+        owner = U.owner_of(o) if o else None
         return "" if owner is None else "ours" if owner == side else "theirs"
     if ask == "contested":
         cap = (ctx.ruleset.data.get("battlemap") or {}).get("capture")
@@ -1817,7 +2060,7 @@ def describe_effect(e) -> str:
             verb = {"add": "+", "sub": "-", "set": "="}.get(e["op"], e["op"])
             return f"⚠ {e['name']}: {e['path']} {verb}{e['value']} (no sheet — track it yourself)"
         return f"{e['name']}: {e['path']} {e['before']} → {e['after']}"
-    sign = "+" if e["kind"] == "add_condition" else "−"
+    sign = "+" if e["kind"] in ("add_condition", "add_trait") else "−"
     suffix = " (no sheet — track it yourself)" if e.get("manual") else ""
     return f"{e['name']}: {sign}{e['condition']}{suffix}"
 
@@ -1865,9 +2108,10 @@ def value_of(ruleset, action, spec, actor_name, actor_state, target_name=None, t
 
 def resolve_action(ruleset, action, actor_name, actor_state, target_name=None,
                    target_state=None, args=None, ask=None, rng=random,
-                   prior_answers=None, ground=None, fill=None) -> ActionResult:
+                   prior_answers=None, ground=None, fill=None, vars=None) -> ActionResult:
     ctx = ActionContext(ruleset, action, actor_name, actor_state, target_name,
                         target_state, args, ask, rng, prior_answers, ground, fill)
+    ctx.vars.update(vars or {})                 # given by the moment that runs it ("story": how they went out)
     try:
         if action.requires is not None and not requirement_met(action, ctx):
             ctx.outcome = "Not possible"
@@ -2039,7 +2283,7 @@ def _held(ruleset, state):
     """[(kind, id, definition)] for the traits and conditions they have, in sheet order."""
     out = []
     for kind, key, cat in (("condition", "conditions", ruleset.conditions), ("trait", "traits", getattr(ruleset, "traits", {}))):
-        for x in state.get(key) or []:
+        for x in (ruleset.traits_of(state) if key == "traits" and hasattr(ruleset, "traits_of") else state.get(key) or []):
             name = x.get("name") if isinstance(x, dict) else x
             d = (cat or {}).get(name)
             if isinstance(d, dict):
@@ -2061,6 +2305,27 @@ def stat_cards(ruleset) -> list:
         ruleset._stat_cards = out
     except Exception:
         pass
+    return out
+
+
+def broken_rules(ruleset, name, state, when=None) -> list:
+    """[(card, rule)] of the "Must hold" rules on what `name` has (their cards, kind, faction) that fail now.
+    when: only rules said for that moment ("always" / "before_play"); None: all."""
+    from ruleset import Action
+    out = []
+    if not isinstance(state, dict):
+        return out
+    for kind, tid, d in held_cards(ruleset, state):
+        for r in d.get("must_hold") or []:
+            if when and (r.get("when") or "always") != when:
+                continue
+            ctx = ActionContext(ruleset, Action("must_hold", {}), name, state)
+            try:
+                ok = evaluate(r["if"], ctx)
+            except (RuleError, _Missing):
+                continue
+            if not ok:
+                out.append((f"{kind}:{tid}", r))
     return out
 
 
@@ -2199,12 +2464,17 @@ def _list_spec(spec, ctx):
                 continue
             if isinstance(of, list) and c.get("group") not in of:
                 continue
+            if spec.get("linked"):              # only those whose link points at the one asking ("my followers")
+                to = ctx.who(str(ctx.render(str(spec.get("linked_to") or "actor"))))
+                if not isinstance(c.get("state"), dict) or c["state"].get(str(spec["linked"])) != to:
+                    continue
             rows.append({"name": name, "state": c.get("state"), "relation": rel or "", "group": c.get("group") or "",
                          "description": (c.get("description") or "").strip().rstrip(".").strip(), "kind": "character",
                          "traits": "", "note": "", "owner": ""})
     if of in ("objects", "everything") and board is not None:
+        import units as U
         for o in board.bm.get("objects") or []:
-            if spec.get("kind") and o.get("kind") != spec["kind"]:
+            if spec.get("kind") and not U.is_a(o, spec["kind"]):     # its kind, or one of its traits
                 continue
             if spec.get("trait") and spec["trait"] not in (o.get("traits") or []):
                 continue
@@ -2240,17 +2510,21 @@ def _list_spec(spec, ctx):
         import grid as G
         g = G.grid_of(board.bm)
         here = {o["name"] for o in Bm.areas_at(board.bm, *board.bm["tokens"][frm])} if frm in board.bm["tokens"] else set()
-        names = {**{k: "" for k in ()}, **Bm.TRAIT_WORDS}
-        cfg = (ctx.ruleset.data.get("battlemap") or {}).get("traits")
-        mine = {str(k): (v or {}).get("name") or k for k, v in cfg.items()} if isinstance(cfg, dict) else {}
+        import units as U
+        names = dict(Bm.TRAIT_WORDS)
+        cfg = dict((ctx.ruleset.data.get("battlemap") or {}).get("traits") or {})     # older files: the map's own traits
+        for sec in ("traits", "entities"):                 # (as written: the cards' own modifier lists)
+            for k, v in (ctx.ruleset.data.get(sec) or {}).items() if isinstance(ctx.ruleset.data.get(sec), dict) else ():
+                cfg.setdefault(k, v)
+        mine = {str(k): (v or {}).get("name") or k for k, v in cfg.items() if isinstance(v, dict)}
         for r in rows:
             o = next((o for o in board.bm["objects"] if o["name"] == r["name"]), None) if r["kind"] != "character" else None
             if o is None:
                 continue
             r["size"] = (f"{len(o['cells'])} {G.unit(g, len(o['cells']))}" if o.get("cells") and len(o["cells"]) > 1
                          else f"{o['w']}×{o['h']}" if not o.get("cells") and o["w"] * o["h"] > 1 else "")
-            r["trait_names"] = ", ".join(names[t] if t in names else str(mine.get(t, t)).lower() for t in o["traits"])
-            r["owner_name"] = ctx.ruleset.category_name(o["owner"]) if o.get("owner") else ""
+            r["trait_names"] = ", ".join(str(mine[t]).lower() if t in mine else names.get(t, t) for t in o["traits"])
+            r["owner_name"] = ctx.ruleset.category_name(U.owner_of(o)) if U.owner_of(o) else ""
             r["you_are_in"] = o["name"] in here
         cards = {str(k): v for k, v in cfg.items() if isinstance(v, dict) and isinstance(v.get("modifiers"), list)} \
             if isinstance(cfg, dict) else {}

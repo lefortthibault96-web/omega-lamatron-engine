@@ -152,7 +152,7 @@ def validate_state(state: dict, ruleset) -> list[str]:
             problems.append(f"{field} should be a map")
         elif t == "list" and not isinstance(v, list):
             problems.append(f"{field} should be a list")
-        elif t == "text" and not isinstance(v, str):
+        elif t in ("text", "link") and not isinstance(v, str):
             problems.append(f"{field} should be text")
     return problems
 

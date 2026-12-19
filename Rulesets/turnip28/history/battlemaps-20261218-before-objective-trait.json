@@ -1,0 +1,425 @@
+{
+ "maps": {
+  "cellblock_1": {
+   "on": true,
+   "w": 20,
+   "h": 14,
+   "tokens": {
+    "Durg": [
+     12,
+     7
+    ],
+    "Grik": [
+     3,
+     0
+    ],
+    "Jane": [
+     8,
+     7
+    ],
+    "Pell": [
+     6,
+     3
+    ]
+   },
+   "objects": [
+    {
+     "id": "o1",
+     "name": "cover",
+     "kind": "terrain",
+     "x": 16,
+     "y": 8,
+     "w": 1,
+     "h": 1,
+     "traits": [],
+     "effects": {},
+     "note": ""
+    },
+    {
+     "id": "o2",
+     "name": "wall",
+     "kind": "terrain",
+     "x": 8,
+     "y": 6,
+     "w": 5,
+     "h": 1,
+     "traits": [
+      "impassable"
+     ],
+     "effects": {},
+     "note": ""
+    }
+   ]
+  },
+  "": {
+   "on": true,
+   "w": 48,
+   "h": 48,
+   "tokens": {
+    "Redbeard The Bloodthirsty": [
+     23,
+     14
+    ],
+    "Dirty Harry": [
+     11,
+     31
+    ],
+    "Terminator": [
+     21,
+     12
+    ],
+    "Red Fodder": [
+     23,
+     41
+    ],
+    "King Henry The Magnificent": [
+     24,
+     2
+    ],
+    "Elanor the Distinguished": [
+     21,
+     13
+    ],
+    "Mister Peter the Gentleman": [
+     37,
+     1
+    ],
+    "Famished Fodder": [
+     21,
+     20
+    ],
+    "Jester Chaff": [
+     34,
+     5
+    ],
+    "Trampling Bastards": [
+     25,
+     10
+    ],
+    "Chanting Fodder": [
+     11,
+     27
+    ]
+   },
+   "objects": [
+    {
+     "id": "o1",
+     "name": "North bog",
+     "kind": "terrain",
+     "x": 33,
+     "y": 7,
+     "w": 9,
+     "h": 9,
+     "traits": [
+      "dangerous"
+     ],
+     "effects": {},
+     "note": "boggy: crossing it costs lives"
+    },
+    {
+     "id": "o2",
+     "name": "West bog",
+     "kind": "terrain",
+     "x": 3,
+     "y": 32,
+     "w": 9,
+     "h": 9,
+     "traits": [
+      "dangerous"
+     ],
+     "effects": {},
+     "note": "boggy: crossing it costs lives"
+    },
+    {
+     "id": "o3",
+     "name": "South bog",
+     "kind": "terrain",
+     "x": 28,
+     "y": 37,
+     "w": 9,
+     "h": 9,
+     "traits": [
+      "dangerous"
+     ],
+     "effects": {},
+     "note": "boggy: crossing it costs lives"
+    },
+    {
+     "id": "o4",
+     "name": "Ruin",
+     "kind": "terrain",
+     "x": 20,
+     "y": 19,
+     "w": 6,
+     "h": 6,
+     "traits": [
+      "defensible"
+     ],
+     "effects": {},
+     "note": "shots into it are harder, and those inside stand firm under fire"
+    },
+    {
+     "id": "o5",
+     "name": "North wall",
+     "kind": "terrain",
+     "x": 24,
+     "y": 16,
+     "w": 6,
+     "h": 1,
+     "traits": [
+      "cover"
+     ],
+     "effects": {},
+     "note": ""
+    },
+    {
+     "id": "o6",
+     "name": "South wall",
+     "kind": "terrain",
+     "x": 19,
+     "y": 31,
+     "w": 6,
+     "h": 1,
+     "traits": [
+      "cover"
+     ],
+     "effects": {},
+     "note": ""
+    },
+    {
+     "id": "o7",
+     "name": "Objective 1",
+     "kind": "objective",
+     "x": 23,
+     "y": 23,
+     "w": 1,
+     "h": 1,
+     "traits": [],
+     "effects": {},
+     "note": "",
+     "owner": "red"
+    },
+    {
+     "id": "o8",
+     "name": "Objective 2",
+     "kind": "objective",
+     "x": 10,
+     "y": 27,
+     "w": 1,
+     "h": 1,
+     "traits": [],
+     "effects": {},
+     "note": "",
+     "owner": "red"
+    },
+    {
+     "id": "o9",
+     "name": "Objective 3",
+     "kind": "objective",
+     "x": 36,
+     "y": 19,
+     "w": 1,
+     "h": 1,
+     "traits": [],
+     "effects": {},
+     "note": ""
+    },
+    {
+     "id": "o10",
+     "name": "Objective 4",
+     "kind": "objective",
+     "x": 25,
+     "y": 12,
+     "w": 1,
+     "h": 1,
+     "traits": [],
+     "effects": {},
+     "note": "",
+     "conditions": [
+      {
+       "id": "held",
+       "by": "red"
+      }
+     ]
+    },
+    {
+     "id": "o11",
+     "name": "Objective 5",
+     "kind": "objective",
+     "x": 21,
+     "y": 35,
+     "w": 1,
+     "h": 1,
+     "traits": [],
+     "effects": {},
+     "note": "",
+     "owner": "red"
+    }
+   ],
+   "bodies": {
+    "Red Fodder": [
+     [
+      23,
+      41
+     ],
+     [
+      22,
+      41
+     ],
+     [
+      22,
+      40
+     ],
+     [
+      23,
+      40
+     ],
+     [
+      21,
+      40
+     ],
+     [
+      21,
+      41
+     ],
+     [
+      22,
+      39
+     ],
+     [
+      21,
+      39
+     ],
+     [
+      23,
+      39
+     ],
+     [
+      20,
+      40
+     ],
+     [
+      22,
+      38
+     ],
+     [
+      20,
+      39
+     ]
+    ],
+    "Famished Fodder": [
+     [
+      21,
+      20
+     ],
+     [
+      18,
+      17
+     ],
+     [
+      22,
+      20
+     ],
+     [
+      20,
+      19
+     ],
+     [
+      23,
+      20
+     ],
+     [
+      21,
+      21
+     ],
+     [
+      19,
+      18
+     ],
+     [
+      21,
+      19
+     ],
+     [
+      19,
+      17
+     ],
+     [
+      22,
+      19
+     ],
+     [
+      20,
+      18
+     ]
+    ],
+    "Jester Chaff": [
+     [
+      34,
+      5
+     ],
+     [
+      33,
+      5
+     ],
+     [
+      33,
+      4
+     ],
+     [
+      34,
+      4
+     ]
+    ],
+    "Trampling Bastards": [
+     [
+      25,
+      10
+     ],
+     [
+      26,
+      10
+     ],
+     [
+      27,
+      10
+     ]
+    ],
+    "Chanting Fodder": [
+     [
+      11,
+      27
+     ],
+     [
+      10,
+      27
+     ],
+     [
+      10,
+      26
+     ],
+     [
+      11,
+      26
+     ],
+     [
+      9,
+      26
+     ],
+     [
+      9,
+      27
+     ],
+     [
+      10,
+      25
+     ],
+     [
+      11,
+      25
+     ]
+    ]
+   }
+  }
+ }
+}

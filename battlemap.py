@@ -39,7 +39,7 @@ import units as U
 console = Console()
 
 FILE = "battlemaps.json"
-KINDS = ("item", "terrain", "objective", "other")
+KINDS = ("item", "terrain", "objective", "other")   # older files' kinds, offered only when the ruleset names none (entities)
 DIRECTIONS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
 STEP = {"north": (0, -1), "north-east": (1, -1), "east": (1, 0), "south-east": (1, 1),
         "south": (0, 1), "south-west": (-1, 1), "west": (-1, 0), "north-west": (-1, -1)}
@@ -128,15 +128,18 @@ def normalize_map(bm) -> dict:
             out["objects"].append({
                 "id": str(o.get("id") or f"o{len(out['objects']) + 1}"),
                 "name": " ".join(str(o["name"]).split()),
-                "kind": o.get("kind") if o.get("kind") in KINDS else "other",
+                "kind": " ".join(str(o.get("kind") or "other").split()) or "other",
                 "x": max(0, min(out["w"] - w, _int(o.get("x"), 0))),
                 "y": max(0, min(out["h"] - h, _int(o.get("y"), 0))),
                 "w": w, "h": h,
                 "traits": _traits(o.get("traits")),
                 "effects": _effects(o.get("effects")),
                 "note": " ".join(str(o.get("note") or "").split()),
+                **({"stats": dict(o["stats"])} if isinstance(o.get("stats"), dict) and o["stats"] else {}),
+                **({"trait_values": _trait_values(o)} if _trait_values(o) else {}),
+                **({"conditions": _conds(o["conditions"])} if isinstance(o.get("conditions"), list) and _conds(o["conditions"]) else {}),
                 **({"cells": sorted(cells, key=lambda c: (c[1], c[0]))} if cells else {}),
-                **({"owner": str(o["owner"])} if o.get("owner") and o.get("kind") == "objective" else {}),
+                **({"owner": str(o["owner"])} if o.get("owner") and not any(isinstance(c, dict) for c in o.get("conditions") or []) else {}),
             })
     bodies = {}
     for n, cells in (bm.get("bodies") or {}).items():
@@ -152,6 +155,26 @@ def normalize_map(bm) -> dict:
             bodies[str(n)] = keep
     if bodies:
         out["bodies"] = bodies
+    return out
+
+
+def _trait_values(o) -> dict:
+    """What it answered to its traits' questions ("asks"): {trait: {name: value}}, for traits it has."""
+    tv, have = o.get("trait_values"), set(_traits(o.get("traits")))
+    if not isinstance(tv, dict):
+        return {}
+    return {str(t): {str(k): v for k, v in vals.items()} for t, vals in tv.items()
+            if str(t) in have and isinstance(vals, dict) and vals}
+
+
+def _conds(raw) -> list:
+    """A map object's conditions: ids, or {"id", "by"} (the one that says who holds it)."""
+    out = []
+    for c in raw or []:
+        if isinstance(c, dict) and c.get("id"):
+            out.append({"id": str(c["id"]), **({"by": str(c["by"])} if c.get("by") is not None else {})})
+        elif isinstance(c, str) and c.strip():
+            out.append(c.strip())
     return out
 
 
@@ -270,11 +293,11 @@ def blocked(bm, x, y, skip=None) -> bool:
         return True
     if (x, y) in occupied(bm, skip):
         return True
-    return any("impassable" in o["traits"] for o in areas_at(bm, x, y))
+    return any("impassable" in U.fx(bm, o) for o in areas_at(bm, x, y))
 
 
 def step_cost(bm, x, y) -> int:
-    return 2 if any("difficult" in o["traits"] for o in areas_at(bm, x, y)) else 1
+    return 2 if any("difficult" in U.fx(bm, o) for o in areas_at(bm, x, y)) else 1
 
 
 def line_of_sight(bm, a, area, target_obj=None) -> bool:
@@ -283,7 +306,7 @@ def line_of_sight(bm, a, area, target_obj=None) -> bool:
     b = nearest_in(bm, area, a)
     for x, y in G.line(G.grid_of(bm), a, b)[1:-1]:
         for o in areas_at(bm, x, y):
-            if "blocks_sight" in o["traits"] and not covers(o, *a) and o is not target_obj \
+            if "blocks_sight" in U.fx(bm, o) and not covers(o, *a) and o is not target_obj \
                     and not (target_obj is None and len(area) > 1 and cells_of_obj(o) == area):
                 return False
     return True
@@ -401,7 +424,7 @@ def plan_move(bm, who, mode, ref, steps) -> tuple[list, str, list]:
     else:
         name = find_thing(bm, ref)
         passable_area = name not in bm["tokens"] and not any(
-            "impassable" in o["traits"] for o in bm["objects"] if o["name"] == name)
+            "impassable" in U.fx(bm, o) for o in bm["objects"] if o["name"] == name)
         want = 0 if passable_area else 1        # into an area you can walk on, else next to it
         here = area_distance(bm, start, goal)
         if mode == "toward" and here <= want:
@@ -519,23 +542,138 @@ class BattleMixin:
         bm = data["maps"].setdefault(key, normalize_map({}))
         if place_tokens:
             infos = self.unit_infos(self.present_at(key))
-            here = [n for n, i in infos.items() if not (i["group"] and i["count"] <= 0)]
+            here = [n for n, i in infos.items() if not (i["group"] and i["count"] <= 0) and not i.get("out")]
             for n in here:
                 if n not in bm["tokens"]:
                     bm["tokens"][n] = free_square(bm)
             bm = dict(bm, tokens={n: xy for n, xy in bm["tokens"].items() if n in here},
                       bodies={n: [list(c) for c in cs] for n, cs in (bm.get("bodies") or {}).items() if n in here})
             U.reconcile(bm, infos)             # as many bodies as the sheets say
-        return bm
+        dress = self.map_dress()
+        out = dict(bm, fx=self.map_fx(bm), hold_within=self.map_hold_within(bm), avoid=dress["avoid"], hold=dress["hold"])
+        vips = self.map_vips(out, dress)
+        if vips:                                 # characters that can be held, like objectives (a VIP)
+            out["vips"] = vips
+            out["fx"] = {**out["fx"], **{v["id"]: ["holdable"] for v in vips}}
+            out["hold_within"] = {**out["hold_within"], **{v["id"]: v["within"] for v in vips if v.get("within") is not None}}
+        return out
+
+    def map_vips(self, bm, dress=None) -> list:
+        """Characters on the map with a "Can be held" card (their traits, their kind's): each as a thing
+        that can be held, {"id": "t:Name", "token": Name, …}; who holds them is their condition (held, by)."""
+        dress = dress or self.map_dress()
+        cards = dress["cards"]
+        holdable = {k for k, c in cards.items() if isinstance(c, dict)
+                    and any(isinstance(m, dict) and m.get("type") == "holdable" for m in c.get("modifiers") or [])}
+        if not holdable or not hasattr(self, "state_for"):
+            return []
+        ck = self.ruleset.default_kind("characters") if hasattr(self.ruleset, "default_kind") else None
+        out = []
+        for n in bm.get("tokens") or {}:
+            st = self.state_for(n)
+            if not isinstance(st, dict):
+                continue
+            o = {"id": f"t:{n}", "name": n, "token": n, "kind": st.get("kind") or ck,
+                 "traits": [t for t in st.get("traits") or [] if isinstance(t, str)],
+                 "trait_values": st.get("trait_values") if isinstance(st.get("trait_values"), dict) else {}}
+            ids = self.obj_cards(o, cards)
+            if not holdable & set(ids):
+                continue
+            hv = (st.get("condition_values") or {}).get(dress["hold"]) if isinstance(st.get("condition_values"), dict) else None
+            by = hv.get("by") if isinstance(hv, dict) and dress["hold"] in (st.get("conditions") or []) else None
+            o["conditions"] = [{"id": dress["hold"], "by": by}] if by is not None else []
+            for t in ids:
+                for m in (cards.get(t) or {}).get("modifiers") or [] if isinstance(cards.get(t), dict) else []:
+                    if isinstance(m, dict) and m.get("type") == "holdable" and m.get("within") not in (None, ""):
+                        try:
+                            o["within"] = int(float(self.card_answer(cards.get(t), o, t, m["within"])))
+                        except (TypeError, ValueError):
+                            pass
+            out.append(o)
+        return out
+
+    def set_vip_holder(self, name, side):
+        """Who holds a character that can be held: its condition (held), with the side."""
+        hold = self.map_dress()["hold"]
+
+        def apply(st):
+            conds = st.setdefault("conditions", [])
+            cv = st.get("condition_values") if isinstance(st.get("condition_values"), dict) else {}
+            if side is None:
+                if hold in conds:
+                    conds.remove(hold)
+                cv.pop(hold, None)
+            else:
+                if hold not in conds:
+                    conds.append(hold)
+                cv[hold] = {"by": side}
+            if cv:
+                st["condition_values"] = cv
+            else:
+                st.pop("condition_values", None)
+        self._edit_state(name, f"{name}: held by {side}" if side else f"{name}: nobody holds them", apply)
+
+    def card_answer(self, card, o, tid, v):
+        """A card's modifier parameter, worked out for one holder: its questions ("asks") are variables, each
+        the holder's answer, else the question's default ("if captured is inside then 0 else 1")."""
+        vals = {a["name"]: a.get("default") for a in (card or {}).get("asks") or [] if isinstance(a, dict) and a.get("name")}
+        kc = (self.ruleset.data.get("entities") or {}).get(o.get("kind")) if isinstance(self.ruleset.data.get("entities"), dict) else None
+        if isinstance(kc, dict) and isinstance(kc.get("trait_values"), dict):   # set on its kind ("terrain: objective, next to it")
+            vals.update(kc["trait_values"].get(tid) or {})
+        vals.update(((o.get("trait_values") or {}).get(tid) or {}))
+        if isinstance(v, str) and v in vals:
+            return vals[v]
+        if isinstance(v, dict):
+            import rules_engine as R
+            from ruleset import Action
+            ctx = R.ActionContext(self.ruleset, Action("hold", {}), "", {})
+            ctx.vars.update(vals)
+            try:
+                return R.evaluate(v, ctx)
+            except Exception:                       # (a rule that can't be worked out: the capture rule's range)
+                return None
+        return v
+
+    @staticmethod
+    def obj_cards(o, cards) -> list:
+        """The cards that say what a thing does: its traits, its kind's traits, its kind."""
+        kc = cards.get(o.get("kind"))
+        kt = [t for t in (kc.get("traits") or []) if isinstance(t, str)] if isinstance(kc, dict) else []
+        return list(dict.fromkeys([*(o.get("traits") or []), *kt, o.get("kind")]))
+
+    def map_hold_within(self, bm) -> dict:
+        """{object id: squares}: the `within` of the "Can be held" modifier on its traits or kind (a number)."""
+        cards, out = self.map_dress()["cards"], {}
+        for o in bm.get("objects") or []:
+            for t in self.obj_cards(o, cards):
+                for m in (cards.get(t) or {}).get("modifiers") or [] if isinstance(cards.get(t), dict) else []:
+                    if isinstance(m, dict) and m.get("type") == "holdable" and m.get("within") not in (None, ""):
+                        v = self.card_answer(cards.get(t), o, t, m["within"])
+                        try:
+                            out[o["id"]] = int(float(v))
+                        except (TypeError, ValueError):
+                            pass
+        return out
+
+    def map_kinds(self, bm=None) -> list:
+        """[[id, name]] of the kinds a thing on the map can be: the ruleset's entities, then any other kind
+        already on the map. A ruleset with no entities gets the older built-in list."""
+        ents = getattr(self.ruleset, "entities", {}) or {}
+        out = [[k, (e or {}).get("name") or k] for k, e in ents.items()] if ents else [[k, k] for k in KINDS]
+        seen = {k for k, _ in out}
+        for o in (bm or {}).get("objects") or []:
+            if o.get("kind") and o["kind"] not in seen:
+                seen.add(o["kind"]); out.append([o["kind"], o["kind"]])
+        return out
 
     # -- group entities --------------------------------------------------
     def unit_reader(self, state) -> dict:
         rs = self.ruleset
         gd = U.group_of(rs, state)
-        return {"group": gd, "count": U.count_of(gd, state) if gd else 1,
+        return {"group": gd, "count": U.count_of(gd, state) if gd else 1, "out": U.out_by_card(rs, state),
                 "side": rs.side_of_group(rs.category_of(state)) if rs.categories else None,   # allies share one
                 "kind": rs.category_of(state) if rs.categories else None,
-                "traits": tuple(str(t).lower() for t in (state or {}).get("traits") or [])}
+                "traits": tuple(str(t).lower() for t in (rs.traits_of(state) if hasattr(rs, "traits_of") else (state or {}).get("traits") or []))}
 
     def unit_infos(self, names) -> dict:
         """{name: {group, count, side, traits}}, what the map needs to know about each character."""
@@ -546,9 +684,49 @@ class BattleMixin:
         return U.is_out(self.ruleset, self.state_for(name))
 
     def map_traits(self) -> dict:
+        """{trait id: its name}: the ruleset's traits (and, in older files, battlemap.traits)."""
         cfg = self.ruleset.data.get("battlemap")
         t = cfg.get("traits") if isinstance(cfg, dict) else None
-        return {str(k): (v or {}).get("name") or k for k, v in t.items()} if isinstance(t, dict) else {}
+        out = {str(k): (v or {}).get("name") or k for k, v in t.items()} if isinstance(t, dict) else {}
+        ents = getattr(self.ruleset, "entities", {}) or {}
+        for k, v in (getattr(self.ruleset, "traits", {}) or {}).items():
+            if k not in ents:
+                out.setdefault(str(k), (v or {}).get("name") or k)
+        return out
+
+    def map_dress(self) -> dict:
+        """What the map's objects do, from their cards: {"cards": {id: card}, "avoid": trait, "hold": condition}."""
+        import goals
+        rs = self.ruleset
+        cards = {}
+        for sec in ("traits", "entities"):                 # (as written: the cards' own modifier lists)
+            got = rs.data.get(sec)
+            cards.update({str(k): v for k, v in got.items()} if isinstance(got, dict) else {})
+        cfg = rs.data.get("battlemap") if isinstance(rs.data.get("battlemap"), dict) else {}
+        for k, v in (cfg.get("traits") or {}).items() if isinstance(cfg.get("traits"), dict) else ():
+            cards.setdefault(str(k), v)                   # older files: the map's own trait list
+        cap = cfg.get("capture") if isinstance(cfg.get("capture"), dict) else {}
+        a = goals.avoiding(rs)
+        return {"cards": cards, "avoid": a["trait"] if a else "dangerous", "hold": cap.get("condition") or "held"}
+
+    def map_fx(self, bm) -> dict:
+        """{object id: [what it does]} from the modifiers of its traits' and kind's cards
+        (impassable, blocks_sight, difficult, holdable). A trait with no card: the built-in words."""
+        cards, out = self.map_dress()["cards"], {}
+        any_hold = any(isinstance(m, dict) and m.get("type") == "holdable"
+                       for c in cards.values() if isinstance(c, dict) for m in c.get("modifiers") or [])
+        for o in bm.get("objects") or []:
+            got = []
+            for t in self.obj_cards(o, cards):
+                c = cards.get(t)
+                if isinstance(c, dict):
+                    got += [m["type"] for m in c.get("modifiers") or [] if isinstance(m, dict) and m.get("type") in U.MAP_FX]
+                elif t in U.OLD_FX:
+                    got.append(t)
+            if not any_hold and o.get("kind") == "objective":     # older files: objectives by their kind
+                got.append("holdable")
+            out[o["id"]] = list(dict.fromkeys(got))
+        return out
 
     def _battle_stamp(self):
         """Changes whenever the map, a sheet or who is where changes on disk."""
@@ -595,11 +773,11 @@ class BattleMixin:
         key = self.battle_key(actor)
         self._put_map(data, key, board.bm)
         if board.cap:                              # objectives taken along the way (told by battle_settle)
-            now = {o["id"]: o.get("owner") for o in board.bm["objects"]}
-            self._held_before = {o["id"]: o.get("owner") for o in data["maps"][key]["objects"]}
+            now = {o["id"]: U.owner_of(o) for o in board.bm["objects"]}
+            self._held_before = {o["id"]: U.owner_of(o) for o in data["maps"][key]["objects"]}
             for o in data["maps"][key]["objects"]:
-                if o["kind"] == "objective":
-                    o["owner"] = now.get(o["id"], o.get("owner"))
+                if "holdable" in U.fx(board.bm, o) and now.get(o["id"], U.owner_of(o)) != U.owner_of(o):
+                    U.set_owner(o, now.get(o["id"]), board.bm.get("hold"))
         self.save_battles(data)
         for who, r in board.moves:
             if who in self.agent.character_names:
@@ -636,14 +814,19 @@ class BattleMixin:
         self._put_map(data, key, bm)
         cap, taken = self.capture_rule(), []
         if cap:
-            held = held or {o["id"]: o.get("owner") for o in bm["objects"]}
+            held = held or {o["id"]: U.owner_of(o) for o in bm["objects"]}
             U.capture(bm, infos, cap.get("range", 1), cap.get("trait"))
-            owners = {o["id"]: o.get("owner") for o in bm["objects"]}
-            taken = [(o["name"], o.get("owner")) for o in bm["objects"]
-                     if o["kind"] == "objective" and o.get("owner") != held.get(o["id"], o.get("owner"))]
+            owners = {o["id"]: U.owner_of(o) for o in bm["objects"]}
+            taken = [(o["name"], U.owner_of(o)) for o in bm["objects"]
+                     if "holdable" in U.fx(bm, o) and U.owner_of(o) != held.get(o["id"], U.owner_of(o))]
             for o in data["maps"][key]["objects"]:
-                if o["kind"] == "objective":
-                    o["owner"] = owners.get(o["id"])
+                if "holdable" in U.fx(bm, o) and owners.get(o["id"]) != U.owner_of(o):
+                    U.set_owner(o, owners.get(o["id"]), bm.get("hold"))
+            for v in bm.get("vips") or []:                 # a VIP: who holds them is their own condition
+                before_v = next((c.get("by") for c in v.get("_was") or []), None)
+                if U.owner_of(v) != before_v:
+                    self.set_vip_holder(v["token"], U.owner_of(v))
+                    taken.append((v["name"], U.owner_of(v)))
         if json.dumps(data["maps"][key], sort_keys=True) != before:
             self.save_battles(data)
         for obj, side in taken:
@@ -759,8 +942,9 @@ class BattleMixin:
                 g = G.grid_of(bm)
                 size = (f"{len(o['cells'])} {G.unit(g, len(o['cells']))}" if o.get("cells") and len(o["cells"]) > 1
                         else f"{o['w']}×{o['h']}" if not o.get("cells") and o["w"] * o["h"] > 1 else "")
-                label = ", ".join([o["kind"]] + ([size] if size else []) + [(say("trait_" + t) if t in TRAIT_WORDS else self.map_traits().get(t, t).lower()) for t in o["traits"]]
-                                  + ([say("held_by", side=self.ruleset.category_name(o['owner']))] if o.get("owner") else []))
+                names = self.map_traits()
+                label = ", ".join([o["kind"]] + ([size] if size else []) + [(names[t].lower() if t in names else say("trait_" + t) if t in TRAIT_WORDS else t) for t in o["traits"]]
+                                  + ([say("held_by", side=self.ruleset.category_name(U.owner_of(o)))] if U.owner_of(o) else []))
             note = o["note"] if o and o["note"] else ""
             d, where = self._where(bm, speaker, n, area)
             if n in foes:
@@ -879,6 +1063,9 @@ class BattleMixin:
     def run_area_effects(self, who, o, event):
         """An area's effects for `who` ('enter', 'leave', 'stay'): commands (/mod, /set, /cond,
         /trait, /r) with {who}, or plain lines written to the scene. Inside the current undo step."""
+        for t in dict.fromkeys([*(o.get("traits") or []), o.get("kind")]):     # the cards' own moments
+            if t and hasattr(self, "_card_event"):
+                self._card_event(who, "traits", t, event)
         lines = (o.get("effects") or {}).get(event) or []
         if not lines:
             return
@@ -1010,7 +1197,7 @@ class BattleMixin:
                 cells = U.formation_at(bm, n, gd, [x, y])
                 if not cells:
                     raise BattleError(f"There's no room for all of {n} there.")
-            if any("impassable" in o["traits"] for o in areas_at(bm_all, x, y)):
+            if any("impassable" in U.fx(bm_all, o) for o in areas_at(bm_all, x, y)):
                 raise BattleError("Nobody can stand there (impassable).")
             if gd:
                 U.set_bodies(bm_all, n, cells)
@@ -1029,7 +1216,7 @@ class BattleMixin:
             if not (0 <= xy[0] < bm_all["w"] and 0 <= xy[1] < bm_all["h"]):
                 xy = free_square(bm)
             bm_all["objects"].append({"id": f"o{i}", "name": name,
-                                      "kind": kw.get("kind") if kw.get("kind") in KINDS else "other",
+                                      "kind": str(kw.get("kind") or self.ruleset.default_kind("map") or "other"),
                                       "x": xy[0], "y": xy[1], "w": 1, "h": 1, "traits": [], "effects": {},
                                       "note": " ".join(str(kw.get("note") or "").split()),
                                       **({"cells": [xy]} if G.is_hex(G.grid_of(bm_all)) else {})})
@@ -1078,8 +1265,12 @@ class BattleMixin:
                 if not name:
                     raise BattleError("Name the object.")
                 o["name"], o["note"] = name, " ".join(str(kw.get("note", o["note"]) or "").split())
-                if kw.get("kind") in KINDS:
-                    o["kind"] = kw["kind"]
+                if kw.get("kind") and str(kw["kind"]).strip():
+                    o["kind"] = " ".join(str(kw["kind"]).split())
+                if isinstance(kw.get("stats"), dict):
+                    o["stats"] = {str(k): v for k, v in kw["stats"].items() if str(k).strip() and v not in (None, "")}
+                    if not o["stats"]:
+                        del o["stats"]
                 if ("ow" in kw or "oh" in kw) and not o.get("cells"):
                     ow, oh = _int(kw.get("ow"), o["w"]), _int(kw.get("oh"), o["h"])
                     if not (1 <= ow <= bm_all["w"] and 1 <= oh <= bm_all["h"]):
@@ -1088,8 +1279,19 @@ class BattleMixin:
                     o["x"], o["y"] = min(o["x"], bm_all["w"] - ow), min(o["y"], bm_all["h"] - oh)
                 if "traits" in kw:
                     o["traits"] = _traits(kw.get("traits"))
+                if isinstance(kw.get("trait_values"), dict) or "traits" in kw:
+                    tv = _trait_values({"traits": o["traits"], "trait_values": kw.get("trait_values", o.get("trait_values"))})
+                    if tv:
+                        o["trait_values"] = tv
+                    else:
+                        o.pop("trait_values", None)
                 if "owner" in kw:
-                    o["owner"] = str(kw["owner"] or "") or None
+                    U.set_owner(o, str(kw["owner"] or "") or None, self.map_dress()["hold"])
+                if isinstance(kw.get("conditions"), list):
+                    held = [c for c in o.get("conditions") or [] if isinstance(c, dict)]
+                    o["conditions"] = held + [c for c in _conds(kw["conditions"]) if isinstance(c, str)]
+                    if not o["conditions"]:
+                        del o["conditions"]
                 if "effects" in kw:
                     eff = _effects(kw.get("effects"))
                     bad = check_effects(eff)
@@ -1129,8 +1331,11 @@ class BattleMixin:
         rs = self.ruleset
         groups = {n: (rs.category_name(rs.category_of(self.state_for(n))) if rs.categories else "")
                   for n in bm["tokens"]}
+        bm = dict(bm, objects=[dict(o, owner=U.owner_of(o)) if U.owner_of(o) else o for o in bm["objects"]])
         return {"key": key, "place": self._battle_place_name(key), "places": places, **bm,
-                "groups": groups, "kinds": list(KINDS), "bodies": bm.get("bodies") or {},
-                "trait_list": [[k, v] for k, v in self.map_traits().items()],
+                "groups": groups, "kinds": self.map_kinds(bm), "bodies": bm.get("bodies") or {},
+                "trait_list": [[k, v] for k, v in {**self.map_traits(), **{t: w for t, w in TRAIT_WORDS.items() if t not in self.map_traits()}}.items()],
+                "condition_list": [[k, (v or {}).get("name") or k] for k, v in (rs.conditions or {}).items()],
+                "trait_asks": {k: c["asks"] for k, c in self.map_dress()["cards"].items() if isinstance(c, dict) and isinstance(c.get("asks"), list) and c["asks"]},
                 "sides": [[k, rs.category_name(k)] for k in rs.categories],
                 "speed": {n: self.battle_speed(n) for n in bm["tokens"]}}

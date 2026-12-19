@@ -25,6 +25,15 @@
         "automatic": "rolled again without asking",
         "ask": "the unit is asked (you, or its model)"
       }
+    },
+    "last_words": {
+      "name": "Last words",
+      "description": "a character who goes out of play gets one last go: they tell their last moments and words",
+      "value": "on",
+      "choices": {
+        "on": "they speak once more",
+        "off": "they just leave"
+      }
     }
   },
   "strength": {
@@ -53,56 +62,6 @@
   },
   "battlemap": {
     "speed": 6,
-    "traits": {
-      "cover": {
-        "name": "Cover"
-      },
-      "defensible": {
-        "name": "Defensible"
-      },
-      "objective": {
-        "name": "Objective",
-        "modifiers": [
-          {
-            "type": "around",
-            "text": "you could take it this turn",
-            "if": {
-              "type": "logic",
-              "op": "and",
-              "args": [
-                {
-                  "type": "has",
-                  "target": "actor",
-                  "kind": "trait",
-                  "name": "follower"
-                },
-                {
-                  "type": "condition",
-                  "op": "!=",
-                  "left": {
-                    "type": "var",
-                    "name": "distance"
-                  },
-                  "right": ""
-                },
-                {
-                  "type": "condition",
-                  "op": "<=",
-                  "left": {
-                    "type": "var",
-                    "name": "distance"
-                  },
-                  "right": {
-                    "type": "get",
-                    "path": "actor.move"
-                  }
-                }
-              ]
-            }
-          }
-        ]
-      }
-    },
     "capture": {
       "range": 1,
       "trait": "follower",
@@ -110,7 +69,8 @@
       "says": {
         "take": "you'd take {objects}",
         "contest": "you'd stop the enemy from holding {objects}, but not win it: {foes} is there too"
-      }
+      },
+      "condition": "held"
     },
     "goals": {
       "escort": {
@@ -352,7 +312,6 @@
         "candidates": {
           "type": "list",
           "of": "objects",
-          "kind": "objective",
           "if": {
             "type": "logic",
             "op": "and",
@@ -384,7 +343,8 @@
             ]
           },
           "sort": "distance",
-          "max": 3
+          "max": 3,
+          "trait": "objective"
         },
         "steps": [
           {
@@ -444,7 +404,6 @@
         "candidates": {
           "type": "list",
           "of": "objects",
-          "kind": "objective",
           "if": {
             "type": "logic",
             "op": "and",
@@ -476,7 +435,8 @@
             ]
           },
           "sort": "distance",
-          "max": 2
+          "max": 2,
+          "trait": "objective"
         },
         "steps": [
           {
@@ -1493,158 +1453,149 @@
       ]
     }
   },
-  "sheet": {
-    "fields": {
-      "models": {
-        "type": "number",
-        "default": 4,
-        "name": "Models",
-        "expr": "4"
-      },
-      "panic": {
-        "type": "number",
-        "default": 0,
-        "name": "Panic",
-        "prompt": [
-          {
-            "if": {
-              "type": "condition",
-              "op": ">=",
-              "left": {
-                "type": "get",
-                "path": "actor.panic"
+  "entities": {
+    "character": {
+      "name": "Character",
+      "description": "Toffs, Snobs and their regiments: everyone who takes a turn.",
+      "for": "characters",
+      "stats": {
+        "models": {
+          "type": "number",
+          "default": 4,
+          "name": "Models",
+          "expr": "4"
+        },
+        "panic": {
+          "type": "number",
+          "default": 0,
+          "name": "Panic",
+          "prompt": [
+            {
+              "if": {
+                "type": "condition",
+                "op": ">=",
+                "left": {
+                  "type": "get",
+                  "path": "actor.panic"
+                },
+                "right": 5
               },
-              "right": 5
+              "text": "You are panicking"
             },
-            "text": "You are panicking"
-          },
-          {
-            "if": {
-              "type": "condition",
-              "op": ">=",
-              "left": {
-                "type": "get",
-                "path": "actor.panic"
+            {
+              "if": {
+                "type": "condition",
+                "op": ">=",
+                "left": {
+                  "type": "get",
+                  "path": "actor.panic"
+                },
+                "right": 3
               },
-              "right": 3
+              "text": "You are shaken"
             },
-            "text": "You are shaken"
-          },
-          {
-            "if": {
-              "type": "condition",
-              "op": ">=",
-              "left": {
-                "type": "get",
-                "path": "actor.panic"
+            {
+              "if": {
+                "type": "condition",
+                "op": ">=",
+                "left": {
+                  "type": "get",
+                  "path": "actor.panic"
+                },
+                "right": 1
               },
-              "right": 1
+              "text": "You are uneasy"
             },
-            "text": "You are uneasy"
-          },
-          {
-            "text": "You are steady"
-          }
-        ],
-        "lower_better": true
-      },
-      "move": {
-        "type": "number",
-        "default": 6,
-        "name": "Movement",
-        "prompt": false
-      },
-      "attacks": {
-        "type": "number",
-        "default": 1,
-        "name": "Attacks",
-        "prompt": false
-      },
-      "inaccuracy": {
-        "type": "number",
-        "default": 6,
-        "name": "Inaccuracy",
-        "prompt": false,
-        "lower_better": true
-      },
-      "wounds": {
-        "type": "number",
-        "default": 1,
-        "name": "Wounds",
-        "prompt": false
-      },
-      "vulnerability": {
-        "type": "number",
-        "default": 6,
-        "name": "Vulnerability",
-        "prompt": false,
-        "lower_better": true
-      },
-      "hurt": {
-        "type": "number",
-        "default": 0,
-        "name": "Hurt",
-        "in_log": false,
-        "prompt": false,
-        "lower_better": true
-      },
-      "range": {
-        "type": "number",
-        "default": 18,
-        "name": "Range",
-        "prompt": false
-      },
-      "command": {
-        "type": "number",
-        "default": 0,
-        "name": "Command range",
-        "prompt": false
-      },
-      "leash": {
-        "type": "number",
-        "default": 0,
-        "name": "Leash",
-        "in_log": false,
-        "prompt": false
-      },
-      "commander": {
-        "type": "text",
-        "default": "",
-        "name": "Commander",
-        "in_log": false,
-        "prompt": false
-      },
-      "follow": {
-        "type": "text",
-        "default": "",
-        "name": "Follow",
-        "in_log": false,
-        "prompt": false
-      },
-      "conditions": {
-        "type": "list",
-        "default": []
-      },
-      "status": {
-        "type": "derived",
-        "name": "Status",
-        "expr": "models and panic, in words",
-        "body": {
-          "type": "if",
-          "condition": {
-            "type": "condition",
-            "op": ">=",
-            "left": {
-              "type": "get",
-              "path": "self.panic"
-            },
-            "right": 5
-          },
-          "then": {
-            "type": "text",
-            "template": "{self.models} models, panicking"
-          },
-          "else": {
+            {
+              "text": "You are steady"
+            }
+          ],
+          "lower_better": true,
+          "max": 6,
+          "min": 0
+        },
+        "move": {
+          "type": "number",
+          "default": 6,
+          "name": "Movement",
+          "prompt": false
+        },
+        "attacks": {
+          "type": "number",
+          "default": 1,
+          "name": "Attacks",
+          "prompt": false
+        },
+        "inaccuracy": {
+          "type": "number",
+          "default": 6,
+          "name": "Inaccuracy",
+          "prompt": false,
+          "lower_better": true
+        },
+        "wounds": {
+          "type": "number",
+          "default": 1,
+          "name": "Wounds",
+          "prompt": false
+        },
+        "vulnerability": {
+          "type": "number",
+          "default": 6,
+          "name": "Vulnerability",
+          "prompt": false,
+          "lower_better": true
+        },
+        "hurt": {
+          "type": "number",
+          "default": 0,
+          "name": "Hurt",
+          "in_log": false,
+          "prompt": false,
+          "lower_better": true
+        },
+        "range": {
+          "type": "number",
+          "default": 18,
+          "name": "Range",
+          "prompt": false
+        },
+        "command": {
+          "type": "number",
+          "default": 0,
+          "name": "Command range",
+          "prompt": false
+        },
+        "leash": {
+          "type": "number",
+          "default": 0,
+          "name": "Leash",
+          "in_log": false,
+          "prompt": false
+        },
+        "commander": {
+          "type": "text",
+          "default": "",
+          "name": "Commander",
+          "in_log": false,
+          "prompt": false
+        },
+        "follow": {
+          "type": "text",
+          "default": "",
+          "name": "Follow",
+          "in_log": false,
+          "prompt": false
+        },
+        "conditions": {
+          "type": "list",
+          "default": []
+        },
+        "status": {
+          "type": "derived",
+          "name": "Status",
+          "expr": "models and panic, in words",
+          "body": {
             "type": "if",
             "condition": {
               "type": "condition",
@@ -1653,11 +1604,11 @@
                 "type": "get",
                 "path": "self.panic"
               },
-              "right": 3
+              "right": 5
             },
             "then": {
               "type": "text",
-              "template": "{self.models} models, shaken"
+              "template": "{self.models} models, panicking"
             },
             "else": {
               "type": "if",
@@ -1668,21 +1619,366 @@
                   "type": "get",
                   "path": "self.panic"
                 },
-                "right": 1
+                "right": 3
               },
               "then": {
                 "type": "text",
-                "template": "{self.models} models, uneasy"
+                "template": "{self.models} models, shaken"
               },
               "else": {
-                "type": "text",
-                "template": "{self.models} models, steady"
+                "type": "if",
+                "condition": {
+                  "type": "condition",
+                  "op": ">=",
+                  "left": {
+                    "type": "get",
+                    "path": "self.panic"
+                  },
+                  "right": 1
+                },
+                "then": {
+                  "type": "text",
+                  "template": "{self.models} models, uneasy"
+                },
+                "else": {
+                  "type": "text",
+                  "template": "{self.models} models, steady"
+                }
               }
             }
-          }
+          },
+          "prompt": false
         },
-        "prompt": false
+        "last_scene": {
+          "type": "text",
+          "default": "",
+          "name": "Last scene",
+          "in_log": false,
+          "prompt": false
+        }
+      },
+      "modifiers": [
+        {
+          "type": "out",
+          "when": {
+            "type": "condition",
+            "op": "<=",
+            "left": {
+              "type": "get",
+              "path": "actor.models"
+            },
+            "right": 0
+          }
+        }
+      ],
+      "on": {
+        "out": [
+          {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "get",
+                "path": "rules.last_words"
+              },
+              "right": "on"
+            },
+            "then": {
+              "type": "sequence",
+              "steps": [
+                {
+                  "type": "modify",
+                  "target": "actor",
+                  "path": "last_scene",
+                  "op": "set",
+                  "value": "{story}"
+                },
+                {
+                  "type": "story",
+                  "text": "{actor} died"
+                },
+                {
+                  "type": "add_trait",
+                  "target": "actor",
+                  "trait": "dead"
+                }
+              ]
+            }
+          }
+        ]
       }
+    },
+    "terrain": {
+      "name": "Terrain",
+      "description": "Ground, walls and bogs: what the battle is fought over and around.",
+      "for": "map",
+      "turns": false
+    },
+    "faction": {
+      "name": "Faction",
+      "description": "A regiment: the side itself. It holds the roster and the cult; its members inherit its traits.",
+      "for": "characters",
+      "is_group": true,
+      "stats": {
+        "roster": {
+          "type": "list",
+          "default": [],
+          "name": "Roster",
+          "prompt": false
+        },
+        "toadies": {
+          "type": "number",
+          "default": 2,
+          "name": "Toadies",
+          "min": 0,
+          "max": 4
+        }
+      },
+      "modifiers": [
+        {
+          "type": "must_hold",
+          "when": "before_play",
+          "if": {
+            "type": "condition",
+            "op": "<=",
+            "left": {
+              "type": "in_list",
+              "list": "actor.roster",
+              "if": {
+                "type": "condition",
+                "op": "contains",
+                "left": {
+                  "type": "get",
+                  "path": "entry.traits"
+                },
+                "right": "toff"
+              },
+              "give": "count"
+            },
+            "right": 1
+          },
+          "says": "A regiment has one Toff."
+        },
+        {
+          "type": "must_hold",
+          "when": "before_play",
+          "if": {
+            "type": "condition",
+            "op": "<=",
+            "left": {
+              "type": "in_list",
+              "list": "actor.roster",
+              "if": {
+                "type": "logic",
+                "op": "and",
+                "args": [
+                  {
+                    "type": "condition",
+                    "op": "contains",
+                    "left": {
+                      "type": "get",
+                      "path": "entry.traits"
+                    },
+                    "right": "snob"
+                  },
+                  {
+                    "type": "logic",
+                    "op": "not",
+                    "args": [
+                      {
+                        "type": "condition",
+                        "op": "contains",
+                        "left": {
+                          "type": "get",
+                          "path": "entry.traits"
+                        },
+                        "right": "toff"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "give": "count"
+            },
+            "right": {
+              "type": "get",
+              "path": "actor.toadies"
+            }
+          },
+          "says": "Toadies: as agreed before the battle."
+        },
+        {
+          "type": "must_hold",
+          "when": "before_play",
+          "if": {
+            "type": "condition",
+            "op": "<=",
+            "left": {
+              "type": "in_list",
+              "list": "actor.roster",
+              "if": {
+                "type": "condition",
+                "op": "contains",
+                "left": {
+                  "type": "get",
+                  "path": "entry.traits"
+                },
+                "right": "follower"
+              },
+              "give": "count"
+            },
+            "right": {
+              "type": "math",
+              "op": "add",
+              "args": [
+                2,
+                {
+                  "type": "get",
+                  "path": "actor.toadies"
+                }
+              ]
+            }
+          },
+          "says": "Two Followers for the Toff, one per Toady."
+        },
+        {
+          "type": "must_hold",
+          "when": "before_play",
+          "if": {
+            "type": "condition",
+            "op": "<=",
+            "left": {
+              "type": "in_list",
+              "list": "actor.roster",
+              "if": {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "get",
+                  "path": "entry.profile"
+                },
+                "right": "rootlings"
+              },
+              "give": "count"
+            },
+            "right": {
+              "type": "if",
+              "condition": {
+                "type": "has",
+                "target": "actor",
+                "kind": "trait",
+                "name": "harrys_recruits"
+              },
+              "then": 1,
+              "else": 0
+            }
+          },
+          "says": "Rootlings: one, and only for Stranglin' Harry's Wretched Recruits."
+        },
+        {
+          "type": "must_hold",
+          "when": "before_play",
+          "if": {
+            "type": "logic",
+            "op": "and",
+            "args": [
+              {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "in_list",
+                  "list": "actor.roster",
+                  "if": {
+                    "type": "condition",
+                    "op": "contains",
+                    "left": {
+                      "type": "get",
+                      "path": "entry.traits"
+                    },
+                    "right": "toff"
+                  },
+                  "give": "count"
+                },
+                "right": 1
+              },
+              {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "in_list",
+                  "list": "actor.roster",
+                  "if": {
+                    "type": "logic",
+                    "op": "and",
+                    "args": [
+                      {
+                        "type": "condition",
+                        "op": "contains",
+                        "left": {
+                          "type": "get",
+                          "path": "entry.traits"
+                        },
+                        "right": "snob"
+                      },
+                      {
+                        "type": "logic",
+                        "op": "not",
+                        "args": [
+                          {
+                            "type": "condition",
+                            "op": "contains",
+                            "left": {
+                              "type": "get",
+                              "path": "entry.traits"
+                            },
+                            "right": "toff"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "give": "count"
+                },
+                "right": {
+                  "type": "get",
+                  "path": "actor.toadies"
+                }
+              },
+              {
+                "type": "condition",
+                "op": "==",
+                "left": {
+                  "type": "in_list",
+                  "list": "actor.roster",
+                  "if": {
+                    "type": "condition",
+                    "op": "contains",
+                    "left": {
+                      "type": "get",
+                      "path": "entry.traits"
+                    },
+                    "right": "follower"
+                  },
+                  "give": "count"
+                },
+                "right": {
+                  "type": "math",
+                  "op": "add",
+                  "args": [
+                    2,
+                    {
+                      "type": "get",
+                      "path": "actor.toadies"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "says": "The regiment isn't complete yet."
+        }
+      ]
     }
   },
   "conditions": {
@@ -1733,11 +2029,20 @@
       "modifiers": [
         {
           "type": "describe",
-          "text": "You have fired this round: you are in powder smoke, and can't shoot until it clears."
+          "text": "You have already fired this round (shooting back counts): you can't shoot, shoot back or shoot at a charger until the next one."
         },
         {
           "type": "shown",
           "prompt": "hidden"
+        },
+        {
+          "type": "forbids",
+          "actions": [
+            "volley",
+            "move_and_shoot",
+            "round_shot",
+            "grape_shot"
+          ]
         }
       ],
       "on": {
@@ -1749,6 +2054,10 @@
           }
         ]
       }
+    },
+    "held": {
+      "name": "Held",
+      "description": "A side holds it: the capture rule gives it, with the side, and takes it back."
     }
   },
   "traits": {
@@ -2180,6 +2489,257 @@
           ]
         }
       ]
+    },
+    "cover": {
+      "name": "Cover",
+      "description": "A low wall or hedge to shelter behind."
+    },
+    "defensible": {
+      "name": "Defensible",
+      "description": "Ruins or buildings a unit can hold."
+    },
+    "dangerous": {
+      "name": "Dangerous",
+      "description": "Bad ground: moves try to go around it."
+    },
+    "impassable": {
+      "name": "Impassable",
+      "description": "Nobody gets through.",
+      "modifiers": [
+        {
+          "type": "impassable"
+        }
+      ]
+    },
+    "difficult": {
+      "name": "Difficult terrain",
+      "description": "Slow going.",
+      "modifiers": [
+        {
+          "type": "difficult"
+        }
+      ]
+    },
+    "blocks_sight": {
+      "name": "Blocks sight",
+      "description": "Nobody sees through it.",
+      "modifiers": [
+        {
+          "type": "blocks_sight"
+        }
+      ]
+    },
+    "objective": {
+      "name": "Objective",
+      "description": "A spot worth holding: the side that holds the most at the end wins.",
+      "modifiers": [
+        {
+          "type": "around",
+          "text": "you could take it this turn",
+          "if": {
+            "type": "logic",
+            "op": "and",
+            "args": [
+              {
+                "type": "has",
+                "target": "actor",
+                "kind": "trait",
+                "name": "follower"
+              },
+              {
+                "type": "condition",
+                "op": "!=",
+                "left": {
+                  "type": "var",
+                  "name": "distance"
+                },
+                "right": ""
+              },
+              {
+                "type": "condition",
+                "op": "<=",
+                "left": {
+                  "type": "var",
+                  "name": "distance"
+                },
+                "right": {
+                  "type": "get",
+                  "path": "actor.move"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "holdable",
+          "within": {
+            "type": "if",
+            "condition": {
+              "type": "condition",
+              "op": "==",
+              "left": {
+                "type": "var",
+                "name": "captured"
+              },
+              "right": "inside"
+            },
+            "then": 0,
+            "else": 1
+          }
+        }
+      ],
+      "asks": [
+        {
+          "name": "captured",
+          "label": "How is it captured?",
+          "choices": [
+            [
+              "inside",
+              "by standing in it"
+            ],
+            [
+              "next_to",
+              "by standing next to it"
+            ]
+          ]
+        }
+      ]
+    },
+    "dead": {
+      "name": "Dead",
+      "description": "out of play: one last go to tell their last moments and words",
+      "modifiers": [
+        {
+          "type": "use_prompt",
+          "prompt": "last_words"
+        }
+      ],
+      "on": {
+        "gained": [
+          {
+            "type": "activate",
+            "target": "actor",
+            "again": "yes"
+          }
+        ]
+      }
+    },
+    "harrys_recruits": {
+      "name": "Stranglin' Harry's Wretched Recruits",
+      "description": "A cult. Its Snobs are tougher, and success calms its men (Harry's Method).",
+      "modifiers": [
+        {
+          "type": "stat",
+          "stat": "wounds",
+          "value": 1,
+          "if": {
+            "type": "has",
+            "target": "self",
+            "kind": "trait",
+            "name": "snob"
+          }
+        }
+      ],
+      "reactions": [
+        {
+          "to": "charge",
+          "at": {
+            "outcome": "Melee won, {dealt} to {taken}"
+          },
+          "whose": "actor",
+          "if": {
+            "type": "has",
+            "target": "target",
+            "kind": "condition",
+            "name": "powder_smoke"
+          },
+          "steps": [
+            {
+              "type": "modify",
+              "target": "actor",
+              "path": "panic",
+              "op": "sub",
+              "value": 3,
+              "min": 0
+            },
+            {
+              "type": "story",
+              "text": "Harry's Method: {actor} steadies"
+            }
+          ]
+        },
+        {
+          "to": "volley",
+          "at": "end",
+          "whose": "actor",
+          "if": {
+            "type": "has",
+            "target": "target",
+            "kind": "condition",
+            "name": "powder_smoke"
+          },
+          "steps": [
+            {
+              "type": "modify",
+              "target": "actor",
+              "path": "panic",
+              "op": "sub",
+              "value": 3,
+              "min": 0
+            },
+            {
+              "type": "story",
+              "text": "Harry's Method: {actor} steadies"
+            }
+          ]
+        }
+      ]
+    },
+    "marsh_born": {
+      "name": "Marsh Born",
+      "description": "Always passes dangerous terrain tests.",
+      "reactions": [
+        {
+          "to": "terrain_test",
+          "at": {
+            "value": "fallen"
+          },
+          "whose": "{who}",
+          "steps": [
+            {
+              "type": "set_var",
+              "name": "fallen",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "uproot": {
+      "name": "Uproot",
+      "description": "When destroyed, it returns at full strength in a bog at the start of the next round.",
+      "on": {
+        "out": [
+          {
+            "type": "remove_trait",
+            "target": "actor",
+            "trait": "dead"
+          },
+          {
+            "type": "add_to_list",
+            "list": "side.roster",
+            "entry": {
+              "profile": "rootlings",
+              "name": "{actor.name}",
+              "returning": true
+            }
+          },
+          {
+            "type": "story",
+            "text": "{actor} sinks into the mud, roots and all"
+          }
+        ]
+      }
     }
   },
   "formulas": {
@@ -2748,7 +3308,6 @@
                 "type": "var",
                 "name": "need"
               },
-              "beyond": 4,
               "ones": "ones",
               "label": "{{who}.name} shoots"
             }
@@ -2840,7 +3399,6 @@
                                 "type": "var",
                                 "name": "save"
                               },
-                              "beyond": 4,
                               "label": "{{foe}.name} saves"
                             }
                           ]
@@ -2980,7 +3538,6 @@
                 "type": "get",
                 "path": "{who}.inaccuracy"
               },
-              "beyond": 4,
               "label": "{{who}.name} strikes"
             }
           },
@@ -3013,7 +3570,6 @@
                     "type": "get",
                     "path": "{foe}.vulnerability"
                   },
-                  "beyond": 4,
                   "label": "{{foe}.name} saves"
                 },
                 "else": 0
@@ -7226,18 +7782,6 @@
             "right": 0
           },
           {
-            "type": "logic",
-            "op": "not",
-            "args": [
-              {
-                "type": "has",
-                "target": "actor",
-                "kind": "condition",
-                "name": "powder_smoke"
-              }
-            ]
-          },
-          {
             "type": "condition",
             "op": ">",
             "left": {
@@ -7338,18 +7882,6 @@
               "path": "actor.models"
             },
             "right": 0
-          },
-          {
-            "type": "logic",
-            "op": "not",
-            "args": [
-              {
-                "type": "has",
-                "target": "actor",
-                "kind": "condition",
-                "name": "powder_smoke"
-              }
-            ]
           },
           {
             "type": "condition",
@@ -8806,41 +9338,11 @@
                       "right": 0
                     },
                     "then": {
-                      "type": "repeat",
-                      "until": {
-                        "type": "condition",
-                        "op": "<=",
-                        "left": {
-                          "type": "var",
-                          "name": "crossed"
-                        },
-                        "right": 0
-                      },
-                      "max": 12,
-                      "steps": [
-                        {
-                          "type": "formula",
-                          "name": "terrain_test",
-                          "args": {
-                            "who": "actor"
-                          }
-                        },
-                        {
-                          "type": "set_var",
-                          "name": "crossed",
-                          "value": {
-                            "type": "math",
-                            "op": "sub",
-                            "args": [
-                              {
-                                "type": "var",
-                                "name": "crossed"
-                              },
-                              1
-                            ]
-                          }
-                        }
-                      ]
+                      "type": "formula",
+                      "name": "terrain_test",
+                      "args": {
+                        "who": "actor"
+                      }
                     }
                   },
                   {
@@ -9898,6 +10400,75 @@
           }
         ]
       }
+    },
+    "recruit": {
+      "name": "Recruit",
+      "description": "Add a unit to the regiment's roster.",
+      "target": "none",
+      "tags": [
+        "muster"
+      ],
+      "requires": {
+        "type": "has",
+        "target": "actor",
+        "kind": "trait",
+        "name": "faction"
+      },
+      "requires_text": "to be a regiment",
+      "resolve": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "choose",
+            "from": "profiles",
+            "if": {
+              "type": "condition",
+              "op": "!=",
+              "left": {
+                "type": "get",
+                "path": "option.profile"
+              },
+              "right": "regiment"
+            },
+            "question": "Which unit joins {actor}?",
+            "add_to": "actor.roster",
+            "save_as": "pick"
+          },
+          {
+            "type": "story",
+            "text": "{actor} recruits {pick}"
+          }
+        ]
+      }
+    },
+    "deploy": {
+      "name": "Deploy",
+      "description": "The roster takes the field in the regiment's camp.",
+      "target": "none",
+      "tags": [
+        "muster"
+      ],
+      "requires": {
+        "type": "has",
+        "target": "actor",
+        "kind": "trait",
+        "name": "faction"
+      },
+      "requires_text": "to be a regiment",
+      "resolve": {
+        "type": "sequence",
+        "steps": [
+          {
+            "type": "bring_in",
+            "list": "actor.roster",
+            "where": "{actor.name} camp"
+          },
+          {
+            "type": "story",
+            "text": "{actor} takes the field"
+          }
+        ]
+      }
     }
   },
   "phases": {
@@ -10207,22 +10778,50 @@
             "type": "set_rounds",
             "value": 4
           }
+        ],
+        "round_start": [
+          {
+            "type": "for_each",
+            "of": "characters",
+            "if": {
+              "type": "has",
+              "target": "actor",
+              "kind": "trait",
+              "name": "faction"
+            },
+            "steps": [
+              {
+                "type": "bring_in",
+                "list": "actor.roster",
+                "if": {
+                  "type": "condition",
+                  "op": "==",
+                  "left": {
+                    "type": "get",
+                    "path": "entry.returning"
+                  },
+                  "right": true
+                },
+                "where": "dangerous"
+              },
+              {
+                "type": "remove_from_list",
+                "list": "actor.roster",
+                "if": {
+                  "type": "condition",
+                  "op": "==",
+                  "left": {
+                    "type": "get",
+                    "path": "entry.returning"
+                  },
+                  "right": true
+                }
+              }
+            ]
+          }
         ]
       },
       "block": [
-        {
-          "type": "if",
-          "condition": {
-            "type": "has",
-            "target": "actor",
-            "kind": "condition",
-            "name": "powder_smoke"
-          },
-          "then": {
-            "type": "say",
-            "text": "You have already fired this round (shooting back counts): you can't shoot, shoot back or shoot at a charger until the next one."
-          }
-        },
         {
           "type": "if",
           "condition": {
@@ -10263,6 +10862,88 @@
       "actions": {
         "allow": [
           "#aftermath"
+        ]
+      }
+    },
+    "muster": {
+      "name": "The muster",
+      "mode": "roleplay",
+      "plays": "groups",
+      "description": "Each regiment recruits one unit at a time until its roster is complete.",
+      "turns": {
+        "type": "sides",
+        "sides": [
+          "red",
+          "blue"
+        ],
+        "first": "roll"
+      },
+      "actions": {
+        "allow": [
+          "recruit"
+        ],
+        "deny": [
+          "just_talk"
+        ]
+      },
+      "events": {
+        "turn_end": [
+          {
+            "type": "if",
+            "condition": {
+              "type": "rules_hold",
+              "who": "groups",
+              "when": "before_play"
+            },
+            "then": {
+              "type": "end_phase"
+            }
+          }
+        ],
+        "phase_end": [
+          {
+            "type": "next_phase",
+            "phase": "deployment"
+          }
+        ]
+      }
+    },
+    "deployment": {
+      "name": "Deployment",
+      "mode": "roleplay",
+      "plays": "groups",
+      "description": "Each regiment takes the field in its camp.",
+      "turns": {
+        "type": "sides",
+        "sides": [
+          "red",
+          "blue"
+        ],
+        "first": "roll"
+      },
+      "actions": {
+        "allow": [
+          "deploy"
+        ],
+        "deny": [
+          "just_talk"
+        ]
+      },
+      "events": {
+        "phase_start": [
+          {
+            "type": "set_rounds",
+            "value": 1
+          }
+        ],
+        "phase_end": [
+          {
+            "type": "checkpoint"
+          },
+          {
+            "type": "next_phase",
+            "phase": "parley"
+          }
         ]
       }
     }
@@ -10332,12 +11013,11 @@
             "then": {
               "type": "board",
               "ask": "reachable",
-              "kind": "objective",
               "distance": {
                 "type": "get",
                 "path": "actor.move"
               },
-              "within": 1
+              "trait": "objective"
             },
             "else": ""
           },
@@ -10643,7 +11323,6 @@
               "then": {
                 "type": "board",
                 "ask": "reachable",
-                "kind": "objective",
                 "distance": {
                   "type": "formula",
                   "name": "run_reach",
@@ -10651,9 +11330,9 @@
                     "roll": 7
                   }
                 },
-                "within": 1,
                 "held": false,
-                "contested": false
+                "contested": false,
+                "trait": "objective"
               },
               "else": ""
             },
@@ -10696,7 +11375,6 @@
               "then": {
                 "type": "board",
                 "ask": "reachable",
-                "kind": "objective",
                 "distance": {
                   "type": "formula",
                   "name": "run_reach",
@@ -10704,9 +11382,9 @@
                     "roll": 7
                   }
                 },
-                "within": 1,
                 "held": false,
-                "contested": true
+                "contested": true,
+                "trait": "objective"
               },
               "else": ""
             },
@@ -11030,7 +11708,6 @@
               "then": {
                 "type": "board",
                 "ask": "reachable",
-                "kind": "objective",
                 "distance": {
                   "type": "formula",
                   "name": "run_reach",
@@ -11038,9 +11715,9 @@
                     "roll": 7
                   }
                 },
-                "within": 1,
                 "held": false,
-                "contested": false
+                "contested": false,
+                "trait": "objective"
               },
               "else": ""
             },
@@ -11083,7 +11760,6 @@
               "then": {
                 "type": "board",
                 "ask": "reachable",
-                "kind": "objective",
                 "distance": {
                   "type": "formula",
                   "name": "run_reach",
@@ -11091,9 +11767,9 @@
                     "roll": 7
                   }
                 },
-                "within": 1,
                 "held": false,
-                "contested": true
+                "contested": true,
+                "trait": "objective"
               },
               "else": ""
             },
@@ -11229,6 +11905,24 @@
             "path": "phase.last_round"
           },
           "text": "Nobody gives way: make it plain there will be battle today."
+        }
+      ]
+    },
+    "last_words": {
+      "name": "Last words",
+      "parts": {
+        "surroundings": false,
+        "stats": false
+      },
+      "blocks": [
+        {
+          "text": "You died. The scene: {scene}. Describe your last moments and words.",
+          "values": {
+            "scene": {
+              "type": "get",
+              "path": "actor.last_scene"
+            }
+          }
         }
       ]
     }
@@ -11405,6 +12099,38 @@
       "items": [
         "black_powder"
       ]
+    },
+    "regiment": {
+      "name": "Regiment",
+      "description": "The regiment itself: its roster and its cult.",
+      "traits": [],
+      "stats": {
+        "kind": "faction",
+        "roster": [],
+        "toadies": 2
+      }
+    },
+    "rootlings": {
+      "name": "Rootlings",
+      "description": "Things grown in the bog that walk, slowly, and will not stay dead.",
+      "traits": [
+        "coherency",
+        "follower",
+        "marsh_born",
+        "uproot"
+      ],
+      "stats": {
+        "models": 6,
+        "move": 6,
+        "attacks": 2,
+        "inaccuracy": 7,
+        "wounds": 1,
+        "vulnerability": 7,
+        "range": 0
+      },
+      "items": [
+        "close_combat"
+      ]
     }
   },
   "battles": {
@@ -11486,43 +12212,83 @@
         },
         {
           "name": "Objective 1",
-          "kind": "objective",
+          "kind": "terrain",
           "x": 24,
           "y": 24,
           "w": 1,
-          "h": 1
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
         },
         {
           "name": "Objective 2",
-          "kind": "objective",
+          "kind": "terrain",
           "x": 11,
           "y": 28,
           "w": 1,
-          "h": 1
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
         },
         {
           "name": "Objective 3",
-          "kind": "objective",
+          "kind": "terrain",
           "x": 37,
           "y": 20,
           "w": 1,
-          "h": 1
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
         },
         {
           "name": "Objective 4",
-          "kind": "objective",
+          "kind": "terrain",
           "x": 26,
           "y": 13,
           "w": 1,
-          "h": 1
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
         },
         {
           "name": "Objective 5",
-          "kind": "objective",
+          "kind": "terrain",
           "x": 22,
           "y": 36,
           "w": 1,
-          "h": 1
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
         }
       ],
       "units": [
@@ -11657,6 +12423,197 @@
         }
       ],
       "phase": "parley"
+    },
+    "long_march_muster": {
+      "name": "A Long March (muster your own)",
+      "description": "Two regiments meet in a muddy valley. Hold the most objectives after four rounds.",
+      "w": 48,
+      "h": 48,
+      "objects": [
+        {
+          "name": "North bog",
+          "kind": "terrain",
+          "x": 34,
+          "y": 8,
+          "w": 9,
+          "h": 9,
+          "traits": [
+            "dangerous"
+          ],
+          "note": "boggy: crossing it costs lives"
+        },
+        {
+          "name": "West bog",
+          "kind": "terrain",
+          "x": 4,
+          "y": 33,
+          "w": 9,
+          "h": 9,
+          "traits": [
+            "dangerous"
+          ],
+          "note": "boggy: crossing it costs lives"
+        },
+        {
+          "name": "South bog",
+          "kind": "terrain",
+          "x": 29,
+          "y": 38,
+          "w": 9,
+          "h": 9,
+          "traits": [
+            "dangerous"
+          ],
+          "note": "boggy: crossing it costs lives"
+        },
+        {
+          "name": "Ruin",
+          "kind": "terrain",
+          "x": 22,
+          "y": 22,
+          "w": 6,
+          "h": 6,
+          "traits": [
+            "defensible"
+          ],
+          "note": "shots into it are harder, and those inside stand firm under fire"
+        },
+        {
+          "name": "North wall",
+          "kind": "terrain",
+          "x": 25,
+          "y": 17,
+          "w": 6,
+          "h": 1,
+          "traits": [
+            "cover"
+          ]
+        },
+        {
+          "name": "South wall",
+          "kind": "terrain",
+          "x": 20,
+          "y": 32,
+          "w": 6,
+          "h": 1,
+          "traits": [
+            "cover"
+          ]
+        },
+        {
+          "name": "Objective 1",
+          "kind": "terrain",
+          "x": 24,
+          "y": 24,
+          "w": 1,
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
+        },
+        {
+          "name": "Objective 2",
+          "kind": "terrain",
+          "x": 11,
+          "y": 28,
+          "w": 1,
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
+        },
+        {
+          "name": "Objective 3",
+          "kind": "terrain",
+          "x": 37,
+          "y": 20,
+          "w": 1,
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
+        },
+        {
+          "name": "Objective 4",
+          "kind": "terrain",
+          "x": 26,
+          "y": 13,
+          "w": 1,
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
+        },
+        {
+          "name": "Objective 5",
+          "kind": "terrain",
+          "x": 22,
+          "y": 36,
+          "w": 1,
+          "h": 1,
+          "traits": [
+            "objective"
+          ],
+          "trait_values": {
+            "objective": {
+              "captured": "next_to"
+            }
+          }
+        },
+        {
+          "name": "Red Regiment camp",
+          "kind": "terrain",
+          "x": 8,
+          "y": 41,
+          "w": 36,
+          "h": 7,
+          "traits": [],
+          "note": "where the Red Regiment forms up"
+        },
+        {
+          "name": "Blue Regiment camp",
+          "kind": "terrain",
+          "x": 8,
+          "y": 1,
+          "w": 36,
+          "h": 7,
+          "traits": [],
+          "note": "where the Blue Regiment forms up"
+        }
+      ],
+      "phase": "muster",
+      "units": [
+        {
+          "profile": "regiment",
+          "group": "red",
+          "name": "Red Regiment"
+        },
+        {
+          "profile": "regiment",
+          "group": "blue",
+          "name": "Blue Regiment"
+        }
+      ]
     }
   },
   "slots": {
@@ -11898,5 +12855,8 @@
         }
       ]
     }
+  },
+  "dice": {
+    "improbable": 4
   }
 }

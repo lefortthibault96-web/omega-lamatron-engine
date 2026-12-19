@@ -250,12 +250,47 @@ class MechanicsMixin:
             text += f"\n\n{memories}"
         return text.strip()
 
+    def group_entity(self, category):
+        """The group entity (faction) of a group id: the character whose kind says "group": true, in that group."""
+        rs = self.ruleset
+        if not category or not getattr(rs, "entities", None) or not any(e.get("is_group") for e in rs.entities.values() if isinstance(e, dict)):
+            return None
+        return self._factions().get(category)
+
+    def _factions(self) -> dict:
+        """{group id: faction name}, worked out once per cast (it's read for every trait lookup)."""
+        rs, names = self.ruleset, tuple(self.agent.character_names)
+        key = (names, id(rs), tuple(sorted(p.name for p in getattr(self.agent, "character_paths", []) or [])))
+        cached = getattr(self, "_faction_cache", None)
+        if cached and cached[0] == key:
+            return cached[1]
+        out = {}
+        for n in names:
+            st = self.state_for(n)
+            if isinstance(st, dict) and rs.is_group(st):
+                out.setdefault(rs.category_of(st), n)
+        self._faction_cache = (key, out)
+        return out
+
+    def group_entities(self) -> list[str]:
+        """Every group entity (faction) at the table."""
+        return list(self._factions().values())
+
+    def group_entity_of(self, name):
+        """The faction `name` belongs to (themselves, if they are one), or None."""
+        st = self.state_for(name) if name else None
+        if not isinstance(st, dict):
+            return None
+        return name if self.ruleset.is_group(st) else self.group_entity(self.ruleset.category_of(st))
+
     def list_source(self, asker) -> list[dict]:
         """Who a "list" spec can name (rules_engine.LIST_SOURCE): the characters in play, in table order."""
         import action_table
         out = []
         for n in self.in_play() if hasattr(self, "in_play") else self.agent.character_names:
             st = self.state_for(n)
+            if self.ruleset.is_group(st):                # a faction isn't one of those in the scene
+                continue
             desc = re.sub(r"^#+ .*$", "", self.prompt_description(n), flags=re.M)
             out.append({"name": n, "state": st, "relation": action_table.relation(self, asker, n) if asker else None,
                         "group": self.ruleset.category_of(st) if st is not None else None, "description": " ".join(desc.split())})
@@ -571,6 +606,8 @@ class MechanicsMixin:
 
     def _decide(self, speaker, scene_text, gm_input) -> dict:
         import action_table
+        if not action_table.available(self, speaker) and not self.phase_told(speaker):
+            return {"intent": "", "action": NO_ACTION, "target": "", "args": {}}   # nothing to choose: no call, they just speak
         if not action_table.reasoning_of(self, speaker)[0]:
             return action_table.roll(self, speaker)      # no LLM call: roll on the action table
         told = self.phase_told(speaker)                  # the chooser said what to do…
@@ -688,7 +725,7 @@ class MechanicsMixin:
                 self.ruleset, action, actor_name, actor_state,
                 target_name=target_name, target_state=target_state,
                 args=decision.get("args"), ask=self.ask_dm,
-                prior_answers=prior_answers, ground=ground,
+                prior_answers=prior_answers, ground=ground, vars=decision.get("_vars"),
                 fill={role for role, sh in (("actor", actor_sheet), ("target", target_sheet))
                       if sh is not None and sh.frontmatter.get("fill_on_ask")},
             )
@@ -703,6 +740,14 @@ class MechanicsMixin:
         changed = [(n, _held_ids(before), _held_ids(after)) for n, before, after in
                    ((actor_name, actor_state, result.actor_state), (target_name, target_state, result.target_state))
                    if n and before is not None and after is not None]
+        import units as U
+        others_before = {n: ensure_state(self.sheet_for(n), self.ruleset) for n in (getattr(result, "others", None) or {})
+                         if self.sheet_for(n) is not None}
+        went_out = [n for n, before, after in ((actor_name, actor_state, result.actor_state),
+                                                (target_name, target_state, result.target_state),
+                                                *((n, others_before.get(n), st) for n, st in (getattr(result, "others", None) or {}).items()))
+                    if n and before is not None and after is not None
+                    and not U.is_out(self.ruleset, before) and U.is_out(self.ruleset, after)]
         txn = self.journal.current
         if actor_sheet and result.actor_state != actor_state:
             if txn:
@@ -746,14 +791,15 @@ class MechanicsMixin:
 
         line = result.report()
         console.print(f"[bold yellow]{line}[/bold yellow]")
-        if not decision.get("_quiet") or result.rolls:      # a card's event steps: in the scene only when they roll
+        if not decision.get("_quiet") or result.rolls or getattr(result, "stories", None):   # a card's event steps: in the scene when they roll or tell
             self.agent.append_to_active_scene(line)
         if result.board:                              # it moved someone on the battle map
             self.save_board(result.board, actor_name)
         acts = [e for e in result.effects if e.get("kind") == "activate"]
         if not decision.get("_quiet") or result.board or acts:   # a card's event steps that only change sheets: no more
             self.battle_settle(actor_name)            # casualties off the map, objectives
-            self.phase_order_next([e["name"] for e in acts], {e["name"]: e.get("order") for e in acts if e.get("order")}, by=actor_name)
+            self.phase_order_next([e["name"] for e in acts], {e["name"]: e.get("order") for e in acts if e.get("order")}, by=actor_name,
+                                  again={e["name"] for e in acts if e.get("again")})
         self.dice_log.append({
             "who": actor_name, "action": action.name, "target": target_name,
             "rolls": result.rolls, "outcome": result.outcome, "line": line,
@@ -762,17 +808,23 @@ class MechanicsMixin:
         del self.dice_log[:-200]
         for n, before, after in changed:                 # conditions and traits that came or went
             self.card_events_for_change(n, before, after)
+        story = " ".join(getattr(result, "stories", None) or []) or line
+        for n in dict.fromkeys(went_out):                # out of play: their cards' "out" moment, once the action is over
+            self.card_events("out", [n], vars={"story": story, "line": line, "by": actor_name})
         return result
 
     # -- what a condition or trait does when something happens (its "on": {event: [steps]}) --
-    def card_events(self, event, names=None):
+    def card_events(self, event, names=None, vars=None):
         """Run every held card's steps for `event` (round_start, round_end), for each character
         at the table (or `names`), with that character as the actor."""
         names = list(names) if names is not None else list(self.present_names() if hasattr(self, "present_names") else self.agent.character_names)
         for n in names:
             st = self.state_for(n)
-            for kind, tid in sorted(_held_ids(st)):
-                self._card_event(n, kind, tid, event)
+            held = _held_ids(st)
+            if hasattr(self.ruleset, "traits_of"):            # their kind and the traits it gives count too
+                held |= {("traits", str(t)) for t in self.ruleset.traits_of(st)}
+            for kind, tid in sorted(held):
+                self._card_event(n, kind, tid, event, vars)
 
     def card_events_for_change(self, name, before, after):
         for kind, tid in sorted(after - before):
@@ -780,7 +832,7 @@ class MechanicsMixin:
         for kind, tid in sorted(before - after):
             self._card_event(name, kind, tid, "removed")
 
-    def _card_event(self, name, kind, tid, event):
+    def _card_event(self, name, kind, tid, event, vars=None):
         import modifiers
         from ruleset import Action
         cards = self.ruleset.conditions if kind == "conditions" else self.ruleset.traits
@@ -799,7 +851,7 @@ class MechanicsMixin:
         if not inside:
             self.journal.begin(f"{name}: {tid} ({event})")
         try:
-            self.resolve_and_record(name, {"_action": act, "action": act.id, "target": "", "args": {}, "_quiet": True})
+            self.resolve_and_record(name, {"_action": act, "action": act.id, "target": "", "args": {}, "_quiet": True, "_vars": vars})
             if not inside:
                 self.journal.commit()
         except Exception:
@@ -1235,7 +1287,7 @@ class MechanicsMixin:
             return False
         self.journal.begin(f"{c['who']} chooses {pick}")
         try:
-            self.agent.append_to_active_scene(f"*{self.result_line(c['prompt'], c['who'], pick, '')}*")
+            self._write(f"*{self.result_line(c['prompt'], c['who'], pick, '')}*")
             ok = self.phase_pick(pick)
             self.journal.commit() if ok else self.journal.abort()
         except BaseException:

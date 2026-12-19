@@ -6,7 +6,7 @@ from ollama import generate
 from rich.console import Console
 
 from config import DEFAULT_MODEL, DEFAULT_TEMPERATURE
-from utils import safe_resolve, read_vault_file, write_vault_file, DEFAULT_MODEL_TOKEN_LIMIT, mark_seen
+from utils import safe_resolve, read_vault_file, write_vault_file, DEFAULT_MODEL_TOKEN_LIMIT, mark_seen, mark_from
 
 import tiktoken
 
@@ -130,7 +130,7 @@ class OllamaAgent:
         end = entry["offset"] + entry["length"]
         return len(data) == end and data[entry["offset"]:end] == entry["payload"]
 
-    def append_to_active_scene(self, text: str, seen=None):
+    def append_to_active_scene(self, text: str, seen=None, src=None):
         """
         Append GM or LLM text directly to current scene, tracking for rollback.
         `seen`: who sees it (list of names). None = ask seen_provider (marks lines only
@@ -140,6 +140,8 @@ class OllamaAgent:
         if not path:
             return False
 
+        if src:                       # which rule wrote it (a %%from%% mark, read by the web UI)
+            text = mark_from(text, src)
         if seen is None and self.seen_provider is not None:
             seen = self.seen_provider()
         if seen:

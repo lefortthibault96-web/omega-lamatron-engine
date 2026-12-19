@@ -19,7 +19,7 @@
 
 import copy
 
-KINDS = (("conditions", "condition"), ("traits", "trait"), ("items", "item"))
+KINDS = (("conditions", "condition"), ("traits", "trait"), ("items", "item"), ("entities", "trait"))   # a kind reacts like a trait
 WHOSE = ("actor", "target", "nearby")
 NEARBY_WHO = ("ally_of_actor", "ally_of_target", "foe_of_actor", "anyone")
 ANSWERS = ("full", "reasoning", "gm", "table")
@@ -74,7 +74,8 @@ def has_card(ruleset, state, kind, cid) -> bool:
             if str(ikey).lower() == cid.lower() or str(iid or "").lower() == cid.lower():
                 return True
         return False
-    for x in state.get(kind + "s") or []:
+    held = ruleset.traits_of(state) if kind == "trait" and hasattr(ruleset, "traits_of") else state.get(kind + "s") or []
+    for x in held:
         tid = x.get("name") if isinstance(x, dict) else x
         if str(tid or "").lower() == cid.lower():
             return True
@@ -167,7 +168,7 @@ def _run(ctx, kind, cid, r, name, st, role, mark, depth):
 
 def card_label(ruleset, kind, cid) -> str:
     cat = {"condition": "conditions", "trait": "traits", "item": "items"}[kind]
-    c = (ruleset.data.get(cat) or {}).get(cid) or {}
+    c = (ruleset.data.get(cat) or {}).get(cid) or ((ruleset.data.get("entities") or {}).get(cid) if kind == "trait" else None) or {}
     return str(c.get("name") or cid) if isinstance(c, dict) else cid
 
 
@@ -188,6 +189,8 @@ def moments_of(spec) -> dict:
                     out["roll"].append(lab)
             elif t == "set_var" and isinstance(n.get("name"), str) and n["name"] not in out["value"]:
                 out["value"].append(n["name"])
+            elif t == "dice_pool" and isinstance(n.get("ones"), str) and n["ones"] not in out["value"]:
+                out["value"].append(n["ones"])
             elif t == "outcome" and isinstance(n.get("label"), str) and n["label"] not in out["outcome"]:
                 out["outcome"].append(n["label"])
             for v in n.values():

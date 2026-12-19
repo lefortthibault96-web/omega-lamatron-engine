@@ -5,7 +5,7 @@ profile: bastards
 turnip28:
   category: blue
   models: 3
-  panic: 2
+  panic: 0
   move: 12
   attacks: 4
   inaccuracy: 5
@@ -15,14 +15,15 @@ turnip28:
   smoke: 0
   range: 18
   command: 0
-  leash: 3
+  leash: 0
   weapon: ''
-  commander: Elanor the Distinguished
+  commander: ''
   conditions: []
   traits: [coherency, follower, bowel_loosening]
   follow: ''
   items:
     Close Combat Weapons: {item: close_combat, equipped: true}
+  last_scene: ''
 battle: long_march
 battle_unit: 14
 ---

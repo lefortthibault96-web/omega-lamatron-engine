@@ -26,7 +26,7 @@ FORMAT.md's reference table is written from it (python catalog.py --markdown).
 """
 import json
 
-GROUPS = ["flow", "telling", "sheets", "moves", "battle map", "conditions", "values", "phase"]
+GROUPS = ["flow", "telling", "sheets", "lists", "moves", "battle map", "conditions", "values", "phase"]
 
 # Parameter kinds: each has one widget in the editor.
 KINDS = {
@@ -36,7 +36,7 @@ KINDS = {
     "stmt": "a step", "stmts": "a list of steps", "values": "a list of values",
     "dice": "a dice formula (2d6+1) or a number of dice", "path": "a stat, from actor. or target.",
     "relpath": "a stat on the sheet", "var": "a remembered value", "param": "one of the action's parameters",
-    "cond": "a condition", "hasname": "a condition, trait, item or slot", "modkey": "a modifier name",
+    "cond": "a condition", "trait": "a trait", "hasname": "a condition, trait, item or slot", "modkey": "a modifier name",
     "slot": "an item slot", "itemstat": "a stat of an item", "table": "one of the ruleset's tables",
     "formulaname": "one of the ruleset's formulas", "formulaargs": "the formula's inputs",
     "action": "one of the ruleset's actions", "tag": "an action tag",
@@ -112,7 +112,9 @@ CATALOG = {'sequence': {'label': 'Do in order',
               'help': 'Someone takes their turn right after this one (an order given). With an order, they do '
                       'exactly that.',
               'params': [{'name': 'target', 'kind': 'who', 'label': 'who', 'default': 'actor'},
-                         {'name': 'order', 'kind': 'value?', 'label': 'the order (a parameter)'}],
+                         {'name': 'order', 'kind': 'value?', 'label': 'the order (a parameter)'},
+                         {'name': 'again', 'kind': 'choice', 'label': 'even if they have acted or are out of play', 'default': 'no',
+                          'choices': [['no', 'no'], ['yes', 'yes (one last go: last words)']]}],
               'default': {'type': 'activate', 'target': 'target'},
               'sentence': [{'when': {'order': '*'}, 'text': '{target} acts next, and does as ordered'},
                            {'text': '{target} acts next'}]},
@@ -226,6 +228,22 @@ CATALOG = {'sequence': {'label': 'Do in order',
                               {'name': 'condition', 'kind': 'cond', 'label': 'condition', 'required': True}],
                    'default': {'type': 'add_condition', 'target': 'target', 'condition': '@first:conditions'},
                    'sentence': 'Give {target} the condition {condition}'},
+ 'add_trait': {'label': 'Give a trait',
+               'group': 'sheets',
+               'use': 'step',
+               'help': 'Gives someone a trait (Dead, Veteran).',
+               'params': [{'name': 'target', 'kind': 'who', 'label': 'on', 'default': 'actor'},
+                          {'name': 'trait', 'kind': 'trait', 'label': 'trait', 'required': True}],
+               'default': {'type': 'add_trait', 'target': 'actor', 'trait': '@first:traits'},
+               'sentence': 'Give {target} the trait {trait}'},
+ 'remove_trait': {'label': 'Take a trait away',
+                  'group': 'sheets',
+                  'use': 'step',
+                  'help': 'Takes a trait off someone.',
+                  'params': [{'name': 'target', 'kind': 'who', 'label': 'from', 'default': 'actor'},
+                             {'name': 'trait', 'kind': 'trait', 'label': 'trait', 'required': True}],
+                  'default': {'type': 'remove_trait', 'target': 'actor', 'trait': '@first:traits'},
+                  'sentence': 'Take the trait {trait} from {target}'},
  'remove_condition': {'label': 'Remove a condition',
                       'group': 'sheets',
                       'use': 'step',
@@ -234,16 +252,6 @@ CATALOG = {'sequence': {'label': 'Do in order',
                                  {'name': 'condition', 'kind': 'cond', 'label': 'condition', 'required': True}],
                       'default': {'type': 'remove_condition', 'target': 'target', 'condition': '@first:conditions'},
                       'sentence': 'Remove the condition {condition} from {target}'},
- 'wear': {'label': 'Wear an item',
-          'group': 'sheets',
-          'use': 'step',
-          'menu': 'Wear down an item',
-          'help': "Lowers the durability of the item in a slot. Its state (dented…) follows; at 0 it's broken.",
-          'params': [{'name': 'target', 'kind': 'who', 'label': 'item of', 'default': 'actor'},
-                     {'name': 'slot', 'kind': 'slot', 'label': 'slot'},
-                     {'name': 'amount', 'kind': 'value', 'label': 'by'}],
-          'default': {'type': 'wear', 'target': 'target', 'slot': '@first:slots|armor', 'amount': 1},
-          'sentence': "Wear down {target}'s {slot} by {amount}"},
  'disarm': {'label': 'Disarm',
             'group': 'sheets',
             'use': 'step',
@@ -590,9 +598,7 @@ CATALOG = {'sequence': {'label': 'Do in order',
                'group': 'values',
                'use': 'value',
                'noun': 'a stat of an equipped item',
-               'help': 'A stat of the item someone has equipped in a slot, as it is now: numbers shrink as it wears '
-                       'down, and a broken item gives nothing. Special stats: condition (durability %), durability, '
-                       'state, name.',
+               'help': 'A stat the item someone has equipped in a slot gives (its stats), or its name.',
                'params': [{'name': 'target', 'kind': 'who', 'label': 'of', 'default': 'actor'},
                           {'name': 'slot', 'kind': 'slot', 'label': 'slot'},
                           {'name': 'stat', 'kind': 'itemstat', 'label': 'stat'},
@@ -698,6 +704,8 @@ CATALOG = {'sequence': {'label': 'Do in order',
                                   ['everything', 'characters and map objects']],
                       'default': 'any',
                       'list_ok': True},
+                     {'name': 'linked', 'kind': 'field', 'label': 'only those whose link (a stat) points at'},
+                     {'name': 'linked_to', 'kind': 'who', 'label': 'at (actor)'},
                      {'name': 'kind', 'kind': 'text', 'label': 'map objects of kind'},
                      {'name': 'trait', 'kind': 'text', 'label': 'map objects with the trait'},
                      {'name': 'seen', 'kind': 'value?', 'label': 'only those in sight (yes)'},
@@ -776,6 +784,82 @@ CATALOG = {'sequence': {'label': 'Do in order',
                 'params': [{'name': 'value', 'kind': 'value', 'label': 'rounds', 'required': True}],
                 'default': {'type': 'set_rounds', 'value': 4},
                 'sentence': 'this phase lasts {value} rounds'},
+ 'end_phase': {'label': 'End this phase now',
+               'group': 'phase',
+               'use': 'step',
+               'phase_only': True,
+               'help': 'The phase ends at once and its next one starts (as when its last round ends). '
+                       'Inside an If: “at the end of each turn, if every faction\'s rules hold, end this phase now”.',
+               'params': [],
+               'default': {'type': 'end_phase'},
+               'sentence': 'end this phase now'},
+ 'in_list': {'label': 'In a list',
+             'group': 'values',
+             'use': 'value',
+             'noun': 'how many entries of a list stat fit, a total, or the entries',
+             'help': 'Reads a list stat (a roster, an inventory…): give “count” (how many fit), “total” '
+                     '(the sum of a stat of those that fit), “names” or “entries”. Each entry is read as '
+                     'entry.<stat>, with its profile\'s stats, traits and items filled in (entry.traits).',
+             'params': [{'name': 'list', 'kind': 'path', 'label': 'the list', 'required': True},
+                        {'name': 'if', 'kind': 'cond', 'label': 'those where'},
+                        {'name': 'give', 'kind': 'choice', 'choices': [['count', 'how many'], ['total', 'the total'], ['names', 'their names'], ['entries', 'the entries']], 'label': 'give'},
+                        {'name': 'field', 'kind': 'lit?', 'label': 'total of'}],
+             'default': {'type': 'in_list', 'list': 'side.roster', 'give': 'count'},
+             'sentence': '{give} in {list} where {if}'},
+ 'add_to_list': {'label': 'Add to a list',
+                 'group': 'lists',
+                 'use': 'step',
+                 'help': 'Adds an entry to a list stat: {"profile": "fodder", "name": "…"} or any stats.',
+                 'params': [{'name': 'list', 'kind': 'path', 'label': 'the list', 'required': True},
+                            {'name': 'entry', 'kind': 'value', 'label': 'the entry', 'required': True}],
+                 'default': {'type': 'add_to_list', 'list': 'side.roster', 'entry': {'profile': ''}},
+                 'sentence': 'add {entry} to {list}'},
+ 'remove_from_list': {'label': 'Remove from a list',
+                      'group': 'lists',
+                      'use': 'step',
+                      'help': 'Removes the entries of a list stat that fit.',
+                      'params': [{'name': 'list', 'kind': 'path', 'label': 'the list', 'required': True},
+                                 {'name': 'if', 'kind': 'cond', 'label': 'those where', 'required': True}],
+                      'default': {'type': 'remove_from_list', 'list': 'side.roster', 'if': None},
+                      'sentence': 'remove from {list} those where {if}'},
+ 'choose': {'label': 'Choose',
+            'group': 'lists',
+            'use': 'both',
+            'help': 'Someone picks one option: profiles, items, traits, conditions, entities, or any list. '
+                    'Options are filtered by “only those where” (read as option.<stat>). With “add to”, the pick '
+                    'goes into that list, and options that would break its owner\'s “Must hold” rules for good '
+                    'are left out. Who decides: the ruleset\'s default (Options), or here: the player / GM, '
+                    'the LLM (full prompt or reasoning only), or a roll table.',
+            'params': [{'name': 'from', 'kind': 'value', 'label': 'from', 'required': True},
+                       {'name': 'if', 'kind': 'cond', 'label': 'only those where'},
+                       {'name': 'question', 'kind': 'text', 'label': 'asking'},
+                       {'name': 'add_to', 'kind': 'path', 'label': 'add it to'},
+                       {'name': 'answers', 'kind': 'choice', 'choices': [['', 'the default'], ['gm', 'the player / GM'], ['full', 'the LLM (full prompt)'], ['reasoning', 'the LLM (reasoning only)'], ['table', 'a roll table']], 'label': 'who decides'},
+                       {'name': 'table', 'kind': 'table', 'label': 'roll table'},
+                       {'name': 'save_as', 'kind': 'var', 'label': 'remember as'}],
+            'default': {'type': 'choose', 'from': 'profiles', 'question': 'Pick one'},
+            'sentence': '{actor} chooses from {from} where {if}, asking “{question}”, adding it to {add_to}'},
+ 'bring_in': {'label': 'Bring them in',
+              'group': 'lists',
+              'use': 'both',
+              'help': 'Each entry of a list (a roster) becomes someone at the table, in the list owner\'s group, '
+                      'placed on the battle map: inside an object with that name or trait, else next to someone, '
+                      'else with their group. Gives the names made.',
+              'params': [{'name': 'list', 'kind': 'path', 'label': 'the list', 'required': True},
+                         {'name': 'if', 'kind': 'cond', 'label': 'those where'},
+                         {'name': 'where', 'kind': 'text', 'label': 'inside'},
+                         {'name': 'near', 'kind': 'text', 'label': 'next to'}],
+              'default': {'type': 'bring_in', 'list': 'side.roster'},
+              'sentence': 'bring in {list} where {if}, inside {where}, next to {near}'},
+ 'rules_hold': {'label': 'Their rules hold',
+                'group': 'values',
+                'use': 'value',
+                'noun': 'yes when their “Must hold” rules all pass',
+                'help': 'Yes when every “Must hold” rule on the cards they hold passes. “groups”: every faction.',
+                'params': [{'name': 'who', 'kind': 'who', 'label': 'whose'},
+                           {'name': 'when', 'kind': 'choice', 'choices': [['', 'all'], ['always', 'during play'], ['before_play', 'before play']], 'label': 'rules checked'}],
+                'default': {'type': 'rules_hold', 'who': 'groups'},
+                'sentence': "{who}'s rules hold"},
  'next_phase': {'label': 'Then start a phase',
                 'group': 'phase',
                 'use': 'step',
@@ -859,7 +943,7 @@ CATALOG = {'sequence': {'label': 'Do in order',
 # the steps above, plus "for": the cards that may use it.
 MODIFIERS = {
     "stat": {
-        "label": "Change a stat", "for": ["conditions", "traits", "items"],
+        "label": "Change a stat", "for": ["conditions", "traits", "items", "entities"],
         "help": "Adds to a number stat wherever it's read, or to a value an action works out (total_damage). "
                 "The roll line says so. Only when: it counts only while that is true (self = whoever has it).",
         "params": [{"name": "stat", "kind": "modkey", "label": "stat or value", "required": True},
@@ -870,7 +954,7 @@ MODIFIERS = {
         "sentence": "[If {if}: ]{stat} {value}[ ((percent: {percent}))]",
     },
     "describe": {
-        "label": "Add to the description", "for": ["conditions", "traits", "items", "stats"],
+        "label": "Add to the description", "for": ["conditions", "traits", "items", "stats", "entities"],
         "help": "A sentence added to what they read about themselves. {actor.name} and stats in braces work. "
                 "\"its own line\" goes in the prompt as a line of its own, ordered with the prompt's text on the Prompts page.",
         "params": [{"name": "text", "kind": "text", "label": "text", "required": True},
@@ -882,7 +966,7 @@ MODIFIERS = {
         "default": {"type": "describe", "text": "You …"},
     },
     "replace_description": {
-        "label": "Replace the description", "for": ["conditions", "traits"],
+        "label": "Replace the description", "for": ["conditions", "traits", "entities"],
         "help": "What they read about themselves instead of their description (a disguise, a transformation). The first one on the sheet wins.",
         "params": [{"name": "text", "kind": "text", "label": "text", "required": True},
                    {"name": "prompt", "kind": "promptpick", "label": "in the prompt", "default": "*"},
@@ -890,7 +974,7 @@ MODIFIERS = {
         "default": {"type": "replace_description", "text": "You …"},
     },
     "around": {
-        "label": "Add to its line in Around you", "for": ["map traits"],
+        "label": "Add to its line in Around you", "for": ["traits", "entities"],
         "help": "Words added to the line of every map object with this trait (or of this kind) in Around you, "
                 "for whoever reads it (actor). The object's {name}, {distance}, {would_take}, {contested} work, "
                 "and the line's formula shows them as {card_notes}.",
@@ -898,8 +982,33 @@ MODIFIERS = {
                    {"name": "if", "kind": "value?", "label": "only when"}],
         "default": {"type": "around", "text": "you could take it"},
     },
+    "impassable": {
+        "label": "Nobody can walk or stand on it", "for": ["traits", "entities"],
+        "help": "A map object with this trait (or of this kind) can't be walked through or stood on: a wall, a cliff, deep water.",
+        "params": [], "default": {"type": "impassable"}, "sentence": "nobody can walk or stand on it",
+    },
+    "blocks_sight": {
+        "label": "Blocks sight", "for": ["traits", "entities"],
+        "help": "Nobody sees through a map object with this trait (or of this kind): what's behind it isn't listed and can't be targeted. "
+                "Whoever stands in it can still see out.",
+        "params": [], "default": {"type": "blocks_sight"}, "sentence": "blocks sight",
+    },
+    "difficult": {
+        "label": "Costs double movement", "for": ["traits", "entities"],
+        "help": "Each square of a map object with this trait (or of this kind) costs 2 movement: a bog, brambles, rubble.",
+        "params": [], "default": {"type": "difficult"}, "sentence": "each square costs double movement",
+    },
+    "holdable": {
+        "label": "Can be held", "for": ["traits", "entities"],
+        "help": "Sides take and hold a map object with this trait (or of this kind) by the battle map's capture rule. "
+                "Who holds it is the capture rule's condition on it (\"held\", by a side). Within: how close they must "
+                "stand, in squares (0: inside it, 1: next to it); empty: the capture rule's range. It can read the answers to the "
+                "card's questions (asks) by their names: \"if captured is inside then 0 else 1\".",
+        "params": [{"name": "within", "kind": "value?", "label": "within (squares; 0: inside it)"}],
+        "default": {"type": "holdable"}, "sentence": "a side can hold it[ (within {within})]",
+    },
     "use_prompt": {
-        "label": "Use another prompt", "for": ["conditions", "traits", "items", "stats"],
+        "label": "Use another prompt", "for": ["conditions", "traits", "items", "stats", "entities"],
         "help": "Their turns are built with this prompt instead of the usual one (or the phase's): turned into a sheep, "
                 "they get the sheep prompt. Cards can still add lines to it. The first card that says so wins.",
         "params": [{"name": "prompt", "kind": "prompt", "label": "prompt", "required": True},
@@ -907,20 +1016,20 @@ MODIFIERS = {
         "default": {"type": "use_prompt", "prompt": ""},
     },
     "reads": {
-        "label": "How a stat reads", "for": ["conditions", "traits"],
+        "label": "How a stat reads", "for": ["conditions", "traits", "entities"],
         "help": "How a stat reads in their prompt while they have it: in words (bands), as a calculation, or not at all. The first card to say so wins, before the stat's own setting.",
         "params": [{"name": "stat", "kind": "field", "label": "stat", "required": True},
                    {"name": "as", "kind": "how", "label": "reads"}],
         "default": {"type": "reads", "stat": "@first:fields", "as": [{"text": "…"}]},
     },
     "hide": {
-        "label": "Hide a stat", "for": ["conditions", "traits"],
+        "label": "Hide a stat", "for": ["conditions", "traits", "entities"],
         "help": "That stat isn't in their prompt while they have it (your views still show it).",
         "params": [{"name": "stat", "kind": "field", "label": "stat", "required": True}],
         "default": {"type": "hide", "stat": "@first:fields"},
     },
     "shown": {
-        "label": "How it is shown", "for": ["conditions", "traits"],
+        "label": "How it is shown", "for": ["conditions", "traits", "entities"],
         "help": "How this condition or trait itself appears: in the bearer's prompt (by its name, its description, your own text, or not at all), on the character card, and in the roll lines. It works the same either way.",
         "params": [{"name": "prompt", "kind": "choice", "label": "in their prompt", "default": "name",
                     "choices": [["name", "by its name"], ["description", "by its description"], ["text", "as this text"], ["hidden", "not at all"]]},
@@ -930,7 +1039,7 @@ MODIFIERS = {
         "default": {"type": "shown", "prompt": "description"},
     },
     "set": {
-        "label": "Set a value", "for": ["conditions", "traits", "items"],
+        "label": "Set a value", "for": ["conditions", "traits", "items", "entities"],
         "help": "Gives whoever has it a value of their own: rules read it as actor.<name> (or target.<name>, {who}.<name>). "
                 "It wins over a stat of the same name on the sheet (a weapon's range 0). The first card that sets it wins.",
         "params": [{"name": "name", "kind": "modkey", "label": "name", "required": True},
@@ -939,21 +1048,32 @@ MODIFIERS = {
         "default": {"type": "set", "name": "…", "value": True},
     },
     "allows": {
-        "label": "Allows actions", "for": ["conditions", "traits", "items"],
+        "label": "Allows actions", "for": ["conditions", "traits", "items", "entities"],
         "help": "Those actions are only for whoever has a card that allows them (a Stump Gun allows Bombard). "
                 "Their own requirements still apply.",
         "params": [{"name": "actions", "kind": "actionlist", "label": "actions", "required": True}],
         "default": {"type": "allows", "actions": []},
     },
+    "must_hold": {
+        "label": "Must hold", "for": ["conditions", "traits", "items", "entities"],
+        "help": "A rule about whoever has it, checked whenever it matters: a condition, and what to say when it "
+                "fails. “before play”: only while building (a roster), so Choose leaves out picks that break it; "
+                "“always”: during play too, and its steps run once when it newly breaks.",
+        "params": [{"name": "if", "kind": "cond", "label": "this holds", "required": True},
+                   {"name": "says", "kind": "text", "label": "else say"},
+                   {"name": "when", "kind": "choice", "choices": [["always", "always"], ["before_play", "before play"]], "label": "checked"},
+                   {"name": "else", "kind": "stmts", "label": "when it breaks"}],
+        "default": {"type": "must_hold", "if": None, "says": "", "when": "always"},
+    },
     "forbids": {
-        "label": "Forbids actions", "for": ["conditions", "traits", "items"],
+        "label": "Forbids actions", "for": ["conditions", "traits", "items", "entities"],
         "help": "Whoever has it can't use those actions (Immovable forbids March).",
         "params": [{"name": "actions", "kind": "actionlist", "label": "actions", "required": True}],
         "default": {"type": "forbids", "actions": []},
     },
     "actions": {
         "hidden": True,
-        "label": "Actions it allows or forbids", "for": ["conditions", "traits", "items"],
+        "label": "Actions it allows or forbids", "for": ["conditions", "traits", "items", "entities"],
         "help": "Forbids: whoever has it can't use those actions. Grants: those actions are only for whoever has a card that grants them. "
                 "Their own requirements still apply.",
         "params": [{"name": "grants", "kind": "actionlist", "label": "only with it"},
@@ -961,7 +1081,7 @@ MODIFIERS = {
         "default": {"type": "actions", "forbids": []},
     },
     "group": {
-        "label": "Group entity", "for": ["traits"],
+        "label": "Group entity", "for": ["traits", "entities"],
         "help": "Whoever has it is several bodies on the battle map sharing one sheet (a unit, a swarm). The count stat says how many; at 0 they're out.",
         "params": [{"name": "count", "kind": "field", "label": "how many bodies (a stat)", "required": True},
                    {"name": "link", "kind": "number", "label": "next body within (squares)", "default": 1},
@@ -973,12 +1093,21 @@ MODIFIERS = {
                     "choices": [["outermost", "the outermost fall"], ["closest", "the closest to the enemy"], ["owner", "the owner picks"]]}],
         "default": {"type": "group", "count": "@first:numbers", "link": 1},
     },
+    "out": {
+        "label": "Out of play when", "for": ["traits", "conditions", "entities"],
+        "help": "Whoever has it is out while this holds (models at 0, hp at 0 or less): off the battle map, out of turn order, nobody's target. A group entity is also out at 0 bodies.",
+        "params": [{"name": "when", "kind": "value?", "label": "when", "required": True}],
+        "default": {"type": "out", "when": {"type": "condition", "op": "<=", "left": {"type": "get", "path": "actor.@first:numbers"}, "right": 0}},
+    },
 }
 
 # When something happens to whoever has a condition or trait: "on": {"gained": [steps], ...}.
 # The steps run like an action's, with the bearer as the actor.
 EVENTS = {"gained": "when they get it", "round_start": "at the start of each round",
-          "round_end": "at the end of each round", "removed": "when it goes"}
+          "round_end": "at the end of each round", "removed": "when it goes",
+          "enter": "when someone moves into it (a map object with it)", "leave": "when someone moves out of it (a map object with it)",
+          "stay": "at the start of the turn of someone inside it (a map object with it)",
+          "out": "when they go out of play (at the end of the action that did it; {story}: what happened in it)"}
 
 
 # How the turns of a phase go: one of these, with its parameters ("turns": {"type": ..., ...}).
@@ -1082,7 +1211,7 @@ def check_modifier(m, where, problems, kind="conditions"):
     if not e:
         problems.append(f"{where}: unknown modifier type {m.get('type')!r} (one of {', '.join(MODIFIERS)})")
         return
-    if kind not in e["for"]:
+    if (kind if kind != "map traits" else "traits") not in e["for"]:
         problems.append(f"{where}: '{e['label']}' can't go on {kind}")
     for p in e["params"]:
         v = m.get(p["name"])

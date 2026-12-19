@@ -54,8 +54,10 @@ In the editor's **Rules text** page, writing `[Might]` creates the stat and asks
 
 ### Step 2: the sheet (what a character has)
 
+The characters are entities of a kind of yours; that kind's `stats` are the character sheet (**Entities** page):
+
 ```json
-"sheet": { "fields": {
+"entities": { "character": { "name": "Character", "for": "characters", "stats": {
   "might":   { "type": "number", "default": 2, "name": "Might" },
   "agility": { "type": "number", "default": 2, "name": "Agility" },
   "wits":    { "type": "number", "default": 2, "name": "Wits" },
@@ -63,8 +65,10 @@ In the editor's **Rules text** page, writing `[Might]` creates the stat and asks
   "max_hp":  { "type": "number", "default": 10, "name": "Max HP" },
   "armor":   { "type": "number", "default": 0, "name": "Armor" },
   "conditions": { "type": "list", "default": [] }
-} }
+} } }
 ```
+
+Items and things on the battle map are entities too, with kinds of their own (`"for": "items"`, `"for": "map"`): their stats, starting traits and rules are written the same way. Older files keep the sheet in `"sheet": {"fields": …}`; it still loads.
 
 - Values live in each character's frontmatter, under the ruleset id (`mini6: {might: 3, …}`). A character gets the defaults the first time the ruleset is used.
 - A stat worked out from others is `"type": "derived"` (`FORMAT.md`, *Stats typed in the rules text*). It is never stored, so it can never be out of date.
@@ -87,7 +91,9 @@ Everything a card does is in one list on it, *What it does*, with one *+ add…*
 
 A card can also **react** while an action resolves: "In Charge, when its charge roll is known, if whoever acts has it: roll again". Put the rule on the weapon, trait or condition it belongs to, not an "if they have X" inside the action. The moments (rolls, values, outcomes, start, end) are found in the action by themselves; the action's page lists who reacts there under *Reacting here*, where you drag to set the order. See "Reactions" in FORMAT.md.
 
-A card can also pick **which prompt** its words go in ("Add to the description": *in the prompt*), and give them a line of their own there; on the **Prompts** page, *What goes in, in order* lists the prompt's own text and the cards' lines, to drag. "Use another prompt" switches someone's turns to another prompt (turned into a sheep, they get the sheep prompt). Stats have a *What it does* list too ("You are strong" only when strength is 5 or more), and so do map traits and kinds of object, for their line in *Around you* ("you could take it this turn").
+A card can also pick **which prompt** its words go in ("Add to the description": *in the prompt*), and give them a line of their own there; on the **Prompts** page each prompt is one list of parts (what goes in, the question, what is said about each option, what is written in the scene), only those in use, with *+ add…* for the others; *In order, with the cards' lines* lists the prompt's own text and the cards' lines, to drag. "Use another prompt" switches someone's turns to another prompt (turned into a sheep, they get the sheep prompt). Stats have a *What it does* list too ("You are strong" only when strength is 5 or more), and so do the traits and kinds of things on the battle map: their line in *Around you* ("you could take it this turn"), whether they block walking or sight, cost double movement or can be held, and what happens when someone moves in, out, or starts their turn inside.
+
+A trait can also **need a setting where it's given** (`asks`): the Objective trait asks "how is it captured?" (by standing in it, or next to it) and says on its own card what each choice does; whoever gets the trait (a building, a statue, a character) sets it right there, and the ruleset check reports one left unset.
 
 The roll line shows what applied: `Durg attack: shaken -2`.
 
@@ -195,29 +201,36 @@ The full-size example is `Rulesets/turnip28`: a wargame with units, sides taking
 
 | Need | Where (`FORMAT.md` section, editor page) |
 |---|---|
-| Kinds of character (party, mobs, bosses), friend or foe, allied groups | `categories` with `allies`, **Character sheet**; who an action can target: `aim`, the action's **Targets & range** |
+| Kinds of entity (character, terrain, item…) with their stats, starting traits and rules | `entities`, **Entities** |
+| Groups of characters (party, mobs, bosses), friend or foe, allied groups | `categories` with `allies`, **Entities** (bottom of the page) |
 | Compare all actions (target, range, weight, tags) | **Actions at a glance** |
-| Equipment, armor that wears out | `slots`, `items`, **Items** |
+| Equipment | `slots`, `items`, **Items** (wear: a `durability` stat on the item kind, and your own rules) |
 | Lookup tables (hit location, loot) | `tables`, **Tables**; read with `@table(…)` |
-| Something rolled at every turn start | a phase's `turn_start` moment, **Phases** |
+| Something rolled at every turn start | a phase's `turn_start` moment (`events`), **Phases** |
 | Rounds, initiative, day/night, "at the end of the day…" | `phases`, **Phases** |
 | Places and the world with their own stats (alert, control, terrain) | `place_sheet`, `world_sheet`, **Places & world** |
 | Units, swarms: several bodies sharing one sheet | a trait with `group` (*Group entities*), **Traits** |
 | Many dice at once, "count the 5+" | `dice_pool` (*Specs*) |
-| Sides that take turns, officers first, a winner | `phases` with `order: "alternate"`, `stages`, `victory`, **Phases** |
-| The scene summarised after each round, or after a phase | phase `checkpoint`, **Phases** |
-| A commander who decides who goes next | a phase's `chooser`, `prompts`, **Phases** and **Prompts** |
-| A commander who also decides what a unit does (fire or hold) | the `chooser` with `"actions": true`, **Phases** |
+| Sides that take turns, officers first, a winner | a phase's `turns` (`"type": "sides"`, `stages`), with the steps `set_rounds`, `end_if_lost` and `declare_winner` in its `events`, **Phases** |
+| The scene summarised after each round, or after a phase | the `checkpoint` step in a phase's `events`, **Phases** |
+| A commander who decides who goes next | `decider` and `decider_prompt` in a phase's `turns`, `prompts`, **Phases** and **Prompts** |
+| A commander who also decides what a unit does (fire or hold) | `decider_actions` in a phase's `turns`, **Phases** |
 | What the **Comment** button asks | a prompt with the id `comment`, **Prompts** |
 | Moves that make sense (take this, get in range, get behind cover) | `battlemap.goals` with `applies_to`, and a parameter with `{"goals": true}`, **Dynamic context** |
 | Warn someone who's in a foe's line of fire | `battlemap.warnings`, **Dynamic context** |
-| How *Around you* reads (friend/foe words, distances) | `battlemap.words`, **Dynamic context** |
+| How *Around you* reads (friend/foe words, distances) | `battlemap.around` (steps), and `around` lines on the traits and kinds of map things, **Dynamic context** |
+| Objectives: terrain, a building, a statue, even a character (a VIP) | a trait with *Can be held* (`holdable`, its `within` read from the trait's own setting), the capture rule in `battlemap.capture`, **Traits** |
+| A condition that stops some actions (no shooting in powder smoke) | *Forbids actions* on the condition (`forbids`), **Conditions** |
 | Equipment only some can use (Snobs: pistols), stats that follow the weapon | item `who` / `who_text`, a calculated stat reading `item_stat` with `target: "self"`, profile `items`, **Items** |
 | A phase with its own turn prompt (only talk, no map, the armies listed, a line on the last round) | phase `prompt`, prompt `blocks`, `phase.last_round`, `@list(…)`, **Phases** and **Prompts** |
 | Your own question to a character's model | `prompts` (parts of the prompt, text, facts about each option), **Prompts** |
 | Terrain, distance, sight, objectives, charges, retreats | `battlemap`, `board`, `walk`, `flee` (*The battle map in rules*) |
 | A rule some tables play differently ("ask or automatic") | `house_rules`, read as `rules.name`, **Options** |
 | Ready-made units and battles | `profiles`, `battles` (Raw JSON) |
+| Factions, sides, parties with their own sheet, actions and cards (a cult) | a kind with *Each one is a group* (`is_group`), *Factions, rosters and choosing*, **Entities** |
+| Building a regiment, a deck, a character: picks and rules they must keep | a list stat, *Choose* (`choose`), *Must hold*, a phase where the factions play (`plays`), *End this phase now* |
+| Units that come onto the table from a list (deployment, reinforcements, returning dead) | *Bring them in* (`bring_in`) |
+| "Commanded by", "belongs to" | a `link` stat |
 | Which characters reason and which roll | `options.fast_decisions`, `weight`, `tags`, **Options** |
 
 ## 4. The text syntax (cheat sheet)
@@ -262,8 +275,8 @@ Used in action quick-edit cards (click an action's name on a roll card, or type 
 | `@activate(target: "target")` | they act next |
 | ``pick = @ask_character(who: "actor", text: "Follow?", choices: `["Follow", "Stay"]`)`` | a character chooses during the action: you, or their model; then `if pick == "Follow":` (a list goes between backquotes) |
 | ``where = @ask_character(text: "Where to?", choices: `{"moves": true, "also": ["Stay here"]}`)`` | a free move chosen in the middle of an action; then `@walk(how: where, distance: 6)` |
-| `@can(action: "volley")`, `@board(ask: "reachable", kind: "objective", distance: 12)` | texts for a prompt's values: who they could shoot, what they could reach |
-| `@wear(target: "actor", slot: "weapon", amount: 1)` | any other step type from `FORMAT.md` (`@table`, `@item_stat`, `@equip`, `@disarm`, `@leave_table`, `@modify(…)`…) |
+| `@can(action: "volley")`, `@board(ask: "reachable", trait: "objective", distance: 12)` | texts for a prompt's values: who they could shoot, what they could reach |
+| `@disarm(target: "target", slot: "weapon")` | any other step type from `FORMAT.md` (`@table`, `@item_stat`, `@equip`, `@disarm`, `@leave_table`, `@modify(…)`…) |
 
 ## 5. Testing
 

@@ -24,7 +24,9 @@ DISARM_DESTINATIONS = {"ground", "actor", "bag"}
 
 PARAM_SOURCES = {"llm", "dm", "sheet"}
 PARAM_TYPES = {"text", "number", "bool"}
-FIELD_TYPES = {"number", "text", "bool", "list", "map", "derived"}   # derived = calculated
+# The group entity (faction) of a group id, or None: set by the game (mechanics.py).
+GROUP_STATE = lambda category: None   # noqa: E731
+FIELD_TYPES = {"number", "text", "bool", "link", "list", "map", "derived"}   # derived = calculated
 TARGET_MODES = {"none", "optional", "required"}
 
 # Freeform: the built-in "play without a ruleset" mode. It isn't a folder in Rulesets/:
@@ -133,12 +135,35 @@ class Ruleset:
 
         sheet = data.get("sheet", {}) or {}
         self.sheet_fields = sheet.get("fields", {}) or {}
+        ents = data.get("entities") if isinstance(data.get("entities"), dict) else {}
+        for e in ents.values():                         # the characters' kind holds their stats
+            if isinstance(e, dict) and (e.get("for") == "characters" or isinstance(e.get("for"), list) and "characters" in e["for"]) \
+                    and isinstance(e.get("stats"), dict):
+                self.sheet_fields = e["stats"]
+                break
         self.sheet_import = sheet.get("import", []) or []
 
         # Conditions come and go, traits stay. Both carry a list of typed "modifiers" (modifiers.py);
         # the engine reads them through modifiers.runtime(), whichever form the file uses.
         self.conditions = self._runtime_cards(data.get("conditions"))
         self.traits = self._runtime_cards(data.get("traits"))
+        # Entities: the kinds of thing in the game ("character", "terrain", "item"…), all named by the
+        # ruleset, none by the engine. A kind is a card every entity of that kind has (its modifiers, moments
+        # and reactions work like a trait's), plus the traits it starts with, its stats, whether it takes
+        # turns, and which entities are of that kind unless they say otherwise ("for": "characters" /
+        # "items" / "map"). An entity names its kind with "kind": "terrain".
+        ents = data.get("entities") or {}
+        self.entities = self._runtime_cards({k: v for k, v in ents.items() if isinstance(v, dict)}) if isinstance(ents, dict) else {}
+        for k, e in list(self.entities.items()):            # a kind isn't named to them or on cards unless it says so
+            e = dict(e)
+            p = dict(e.get("prompt") or {}) if isinstance(e.get("prompt"), dict) else {}
+            p.setdefault("name", False)
+            e["prompt"] = p
+            e.setdefault("show_on_card", False)
+            e.setdefault("in_log", False)
+            self.entities[k] = e
+        if self.entities:
+            self.traits = {**{k: v for k, v in self.entities.items() if k not in (self.traits or {})}, **(self.traits or {})}
         self.tables = data.get("tables", {}) or {}
         self.actions = {aid: Action(aid, a) for aid, a in (data.get("actions", {}) or {}).items()}
         for a in self.actions.values():
@@ -209,6 +234,42 @@ class Ruleset:
     @property
     def default_category(self):
         return next(iter(self.categories), None)
+
+    def default_kind(self, where="characters") -> str | None:
+        """The kind of entity stored there ("characters", "items", "map") when it doesn't name one."""
+        for k, e in self.entities.items():
+            f = e.get("for")
+            if f == where or isinstance(f, list) and where in f:
+                return k
+        return None
+
+    def kind_of(self, state, where="characters") -> str | None:
+        k = state.get("kind") if isinstance(state, dict) else None
+        return k if k in self.entities else self.default_kind(where)
+
+    def traits_of(self, state, where="characters") -> list:
+        """The traits someone has: their own, then their kind and the traits their kind starts with,
+        then the traits of the group entity (faction) they belong to (not its kind)."""
+        own = [x.get("name") if isinstance(x, dict) else x for x in ((state or {}).get("traits") or [])] if isinstance(state, dict) else []
+        k = self.kind_of(state, where) if self.entities else None
+        low = {str(x).lower() for x in own}
+        extra = ([k] + [t for t in (self.entities[k].get("traits") or []) if isinstance(t, str)]) if k else []
+        out = own + [t for t in extra if str(t).lower() not in low and not low.add(str(t).lower())]
+        if where == "characters" and isinstance(state, dict) and not self.is_group(state):
+            fs = GROUP_STATE(self.category_of(state))
+            if isinstance(fs, dict) and fs is not state:
+                gk = self.kind_of(fs)
+                out += [t for t in self.traits_of(fs) if t != gk and str(t).lower() not in low and not low.add(str(t).lower())]
+        return out
+
+    def is_group(self, state) -> bool:
+        """A group entity (a faction, a side, a party): its kind says "group": true."""
+        k = self.kind_of(state) if self.entities and isinstance(state, dict) else None
+        return bool(k and self.entities[k].get("is_group"))
+
+    def takes_turns(self, state) -> bool:
+        k = self.kind_of(state) if self.entities else None
+        return not k or self.entities[k].get("turns", True) is not False
 
     def category_of(self, state) -> str | None:
         """The character's kind; unknown or missing → the first one."""
@@ -390,6 +451,15 @@ class Ruleset:
     def _validate_card_list(self, kind, name, entry, problems):
         """A card written the new way: its typed modifiers and its event steps."""
         where = f"{'map trait' if kind == 'map traits' else kind[:-1]} {name}"
+        asks = entry.get("asks") if isinstance(entry, dict) else None
+        if asks is not None:                       # questions to whoever has it ("how is it captured?")
+            if not isinstance(asks, list):
+                problems.append(f"{where}: asks must be a list")
+            for i, q in enumerate(asks if isinstance(asks, list) else []):
+                if not isinstance(q, dict) or not re.fullmatch(r"[A-Za-z_]\w*", str(q.get("name") or "")):
+                    problems.append(f"{where}, question {i + 1}: needs a name (letters, digits, _)")
+                elif "choices" in q and not (isinstance(q["choices"], list) and all(isinstance(c, list) and len(c) == 2 for c in q["choices"])):
+                    problems.append(f"{where}, question {q['name']}: choices are [value, words] pairs")
         for i, m in enumerate(modifiers.listing(entry) if modifiers._is_list_form(entry) else []):
             w = f"{where}, modifier {i + 1}"
             before = len(problems)
@@ -509,6 +579,34 @@ class Ruleset:
             return
         problems.append(f"{where}: true, false, a list of bands or a calculation")
 
+    def _unset_settings(self) -> list[str]:
+        """A trait that needs a setting where it's given ("Objective: how is it captured?") must have one:
+        on an entity kind that starts with it, and on each thing a battle places with it."""
+        cards = {**(self.data.get("traits") or {}), **(self.data.get("entities") or {})}
+        def asks(t):
+            c = cards.get(t)
+            return [q for q in (c.get("asks") or []) if isinstance(q, dict) and q.get("name") and "default" not in q] if isinstance(c, dict) else []
+        def check(where, traits, tv, extra=None):
+            out = []
+            for t in traits or []:
+                have = {**((extra or {}).get(t) or {}), **(((tv or {}) if isinstance(tv, dict) else {}).get(t) or {})}
+                for q in asks(t):
+                    if have.get(q["name"]) is None:
+                        name = (cards.get(t) or {}).get("name") or t
+                        out.append(f"{where}: {name} needs a setting ({q.get('label') or q['name']})")
+            return out
+        problems = []
+        ents = self.data.get("entities") if isinstance(self.data.get("entities"), dict) else {}
+        for k, e in ents.items():
+            if isinstance(e, dict):
+                problems += check(f"entity {k}", e.get("traits"), e.get("trait_values"))
+        for bid, b in (self.data.get("battles") or {}).items() if isinstance(self.data.get("battles"), dict) else ():
+            for o in (b.get("objects") or []) if isinstance(b, dict) else []:
+                if isinstance(o, dict):
+                    kc = ents.get(o.get("kind")) if isinstance(ents.get(o.get("kind")), dict) else {}
+                    problems += check(f"battle {bid}, {o.get('name') or 'an object'}", o.get("traits"), o.get("trait_values"), kc.get("trait_values"))
+        return problems
+
     def validate(self) -> list[str]:
         """Return a list of problems (empty = OK). Never raises."""
         problems = []
@@ -603,6 +701,30 @@ class Ruleset:
         for kind in ("conditions", "traits"):
             for name, entry in (self.data.get(kind) or {}).items() if isinstance(self.data.get(kind), dict) else []:
                 self._validate_card_list(kind, name, entry, problems)
+        ents = self.data.get("entities")
+        if ents is not None and not isinstance(ents, dict):
+            problems.append("entities must be a list of kinds by id")
+        for kid, e in (ents or {}).items() if isinstance(ents, dict) else []:
+            w = f"entity kind {kid}"
+            if not isinstance(e, dict):
+                problems.append(f"{w} must be a block"); continue
+            if kid in (self.data.get("traits") or {}) or kid in (self.data.get("conditions") or {}):
+                problems.append(f"{w}: a trait or condition has the same id; rename one")
+            f = e.get("for")
+            for x in (f if isinstance(f, list) else [f] if f is not None else []):
+                if x not in ("characters", "items", "map"):
+                    problems.append(f"{w}: 'for' is characters, items or map, not {x!r}")
+            for t in e.get("traits") or []:
+                if t not in (self.data.get("traits") or {}):
+                    problems.append(f"{w}: unknown trait {t!r}")
+            if "turns" in e and not isinstance(e["turns"], bool):
+                problems.append(f"{w}: turns is true or false")
+            if modifiers._is_list_form(e):
+                self._validate_card_list("entities", kid, e, problems)
+        for where in ("characters",):           # (its stats are the character sheet; items and the map may have several kinds)
+            n = [k for k, e in (ents or {}).items() if isinstance(e, dict) and not e.get("is_group") and (e.get("for") == where or isinstance(e.get("for"), list) and where in e["for"])] if isinstance(ents, dict) else []
+            if len(n) > 1:
+                problems.append(f"entities: only one kind can be for {where}: its stats are the character sheet ({', '.join(n)})")
         for fid, f in self.sheet_fields.items() if isinstance(self.sheet_fields, dict) else []:
             if isinstance(f, dict) and "modifiers" in f:          # a stat's own "What it does" list
                 if not isinstance(f["modifiers"], list):
@@ -767,9 +889,6 @@ class Ruleset:
                 continue
             if it.get("slot") and self.slots and it["slot"] not in self.slots:
                 problems.append(f"{where}: unknown slot {it['slot']!r}")
-            dur = it.get("durability")
-            if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float)) or dur < 0):
-                problems.append(f"{where}: durability must be a positive number (or left out: never wears)")
             if it.get("stats") is not None and not isinstance(it.get("stats"), dict):
                 problems.append(f"{where}: stats must be name → value")
             check_mods(where, it.get("modifiers"))
@@ -777,18 +896,6 @@ class Ruleset:
                 self._validate_spec(it["who"], f"{where}, who can use it", problems)
             if it.get("who_text") is not None and not isinstance(it["who_text"], str):
                 problems.append(f"{where}: who_text must be text")
-            states = it.get("states")
-            if states is not None:
-                if not isinstance(states, list):
-                    problems.append(f"{where}: states must be a list")
-                else:
-                    for i, st in enumerate(states):
-                        if not isinstance(st, dict) or not isinstance(st.get("at"), (int, float)) or isinstance(st.get("at"), bool):
-                            problems.append(f"{where}: state {i + 1} needs 'at' (a durability %)")
-                            continue
-                        if not st.get("name"):
-                            problems.append(f"{where}: the state at {st['at']}% needs a name")
-                        check_mods(f"{where} ({st.get('name') or st['at']})", st.get("modifiers"))
         if "category" in self.sheet_fields:
             problems.append("sheet field 'category' is reserved (it holds the character's kind)")
 
@@ -852,6 +959,7 @@ class Ruleset:
                 problems.append(f"sheet.import ({imp['field']}): the pattern needs a (?P<value>…) group")
         import battles
         problems += battles.validate(self)
+        problems += self._unset_settings()
         import goals
         problems += goals.validate(self)
         import custom_prompts
@@ -986,6 +1094,10 @@ class Ruleset:
             problems.append(f"{where}: unknown spec type {t!r}")
             return
         catalog_check(spec, where, problems)     # required parameters, fixed choices
+        if t == "add_to_list" and isinstance(spec.get("entry"), dict) and "type" not in spec["entry"]:
+            for v in spec["entry"].values():      # a plain entry: each value is its own
+                self._validate_spec(v, where, problems)
+            return
         if t == "formula":
             fdef = self.formulas.get(spec.get("name"))
             if not isinstance(fdef, dict):
@@ -1058,7 +1170,7 @@ class Ruleset:
             elif spec.get("kind", "condition") == "condition" and self.conditions and isinstance(spec.get("name"), str) \
                     and "{" not in spec["name"] and spec["name"] not in self.conditions:
                 problems.append(f"{where}: unknown condition {spec['name']!r}")
-        if t in ("item_stat", "wear", "disarm"):
+        if t in ("item_stat", "disarm"):
             slot = spec.get("slot")
             if not slot:
                 problems.append(f"{where}: '{t}' needs a slot")

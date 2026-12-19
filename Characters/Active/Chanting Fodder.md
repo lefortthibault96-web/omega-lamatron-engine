@@ -1,8 +1,8 @@
 ---
 turnip28:
   category: red
-  models: 8
-  panic: 3
+  models: 12
+  panic: 0
   move: 6
   attacks: 1
   inaccuracy: 6
@@ -12,15 +12,19 @@ turnip28:
   smoke: 0
   range: 18
   command: 0
-  leash: 6
+  leash: 0
   weapon: ''
-  commander: Redbeard The Bloodthirsty
+  commander: ''
   follow: ''
-  conditions: [powder_smoke]
+  conditions: []
   traits: [coherency, follower, safety_in_numbers]
   items:
     Black Powder Weapons: {item: black_powder, equipped: true}
+  last_scene: ''
 type: Characters
+profile: fodder
+battle: long_march
+battle_unit: 4
 ---
 ## Description
 A dozen underfed peasants packed shoulder to shoulder. They like to sing badly rhyming revolutionnary songs about beheading the king, spitting on the king, not paying taxe and abolishing the bourgeoisie.

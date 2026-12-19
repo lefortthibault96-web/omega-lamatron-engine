@@ -398,6 +398,24 @@ def mark_seen(text: str, names) -> str:
     return "\n".join(out)
 
 
+# Which rule wrote a line: "%%from: phase:parley%%" (the web UI links it to Edit rules). Like the seen
+# mark, it never reaches the LLM and Obsidian hides it.
+_FROM = re.compile(r"\s*%%from:\s*[^%]*%%")
+
+
+def mark_from(text: str, src: str) -> str:
+    """Add the from mark to every story line of `text` (before any seen mark)."""
+    if not src:
+        return text
+    tag = f" %%from: {src}%%"
+    return "\n".join(line.rstrip() + tag if line.strip() and not _UNMARKED.match(line) and not _FROM.search(line) else line
+                     for line in text.split("\n"))
+
+
+def strip_from(line: str) -> str:
+    return _FROM.sub("", line)
+
+
 def _viewers(viewer):
     if viewer is None or viewer == SEEN_ALL:
         return viewer
@@ -517,7 +535,7 @@ def strip_mechanics(text: str, viewer=None, story_cut=None, collect=None) -> str
             if viewers is None or (viewers != SEEN_ALL and not viewers & {n.lower() for n in seen}):
                 continue                  # someone else's private line
             line = strip_seen(line)
-        out.append(line)
+        out.append(strip_from(line))
     cleaned = "\n".join(out)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned + ("\n" if text.endswith("\n") and not cleaned.endswith("\n") else "")

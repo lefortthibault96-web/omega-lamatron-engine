@@ -69,6 +69,11 @@ class GMInterface(MechanicsMixin, ImagesMixin, SceneStateMixin, MemoryMixin, Gro
         rules_engine.STATE_SOURCE = self.state_for
         rules_engine.PHASE_SOURCE = self.phase_values      # phase.* in formulas (phases.py)
         rules_engine.LIST_SOURCE = self.list_source        # who a "list" can name
+        rules_engine.GROUP_OF = self.group_entity_of        # "side": the faction someone belongs to
+        rules_engine.GROUP_NAMES = self.group_entities      # every faction at the table
+        rules_engine.BRING_IN = self.bring_in               # a list's entries come into play
+        import ruleset as _rs
+        _rs.GROUP_STATE = lambda cat: self.state_for(self.group_entity(cat)) if self.group_entity(cat) else None
         rules_engine.CAN_DO = self.can_do
         rules_engine.CHARACTER_PICKS = self.character_picks
         rules_engine.CASUALTY_PICKS = self.casualty_picks

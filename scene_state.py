@@ -409,6 +409,52 @@ class SceneStateMixin:
         console.print(f"[green]{escape(label)}[/green]")
         return True
 
+    # -- the story itself: change or delete an entry (web UI: right-click → Edit text) ----
+    def scene_lines_check(self, start, end, old):
+        """None when lines [start, end) of the scene file are still `old` (lines joined with \n), else why not."""
+        path = self.agent.get_active_scene_path()
+        if not path or not Path(path).exists():
+            return "There is no scene file."
+        lines = re.split(r"\r?\n", Path(path).read_text(encoding="utf-8"))
+        if not (isinstance(start, int) and isinstance(end, int)) or start < 0 or end > len(lines) or start >= end:
+            return "That part of the scene isn't there any more."
+        if "\n".join(lines[start:end]) != old:
+            return "The scene changed since you opened this entry. Try again."
+        return None
+
+    def scene_lines_edit(self, start, end, old, text) -> bool:
+        """Replace lines [start, end) of the scene file with `text` (empty: delete them). One undo step."""
+        why = self.scene_lines_check(start, end, old)
+        if why:
+            console.print(f"[red]{escape(why)}[/red]")
+            return False
+        path = Path(self.agent.get_active_scene_path())
+        before = path.read_bytes()
+        raw = before.decode("utf-8")
+        nl = "\r\n" if "\r\n" in raw else "\n"
+        lines = re.split(r"\r?\n", raw)
+        new = [l.rstrip() for l in str(text or "").replace("\r\n", "\n").split("\n")] if str(text or "").strip() else []
+        out = lines[:start] + new + lines[end:]
+        if not new:                       # deleted: don't leave a hole of blank lines behind
+            while 0 < start < len(out) and out[start] == "" and start >= 2 and out[start - 1] == "" and out[start - 2] == "":
+                del out[start]
+        after = nl.join(out).encode("utf-8")
+        if after == before:
+            return True
+        label = "Edited the story" if new else "Deleted a story entry"
+        self.journal.begin(label)
+        try:
+            path.write_bytes(after)
+            t = self.journal.current
+            t.scene_file, t.scene_before, t.scene_after = path, before, after
+            self.journal.commit()
+        except BaseException:
+            self.journal.abort()
+            raise
+        self.agent.scene_raw = self.agent.read_active_scene()
+        console.print(f"[green]{label}[/green]")
+        return True
+
     # -- GM commands --------------------------------------------------
     def cmd_state(self, arg):
         console.print(describe(self.effective_scene_state(), self.agent.character_names), markup=False,

@@ -415,7 +415,8 @@ class Game:
                        for k, e in gm.load_ground().items()],
             "ruleset": {"id": rs.id, "name": rs.name, "has_actions": rs.has_mechanics, "options": dict(rs.options),
                         "fast": fast,
-                        "fields": {k: {"type": (f or {}).get("type", "text"), **({"lower_better": True} if f.get("lower_better") else {})}
+                        "fields": {k: {"type": (f or {}).get("type", "text"), **({"lower_better": True} if f.get("lower_better") else {}),
+                                       **({"short": str(f["short"])} if isinstance(f, dict) and f.get("short") else {})}
                                    for k, f in rs.sheet_fields.items()
                                    if isinstance(f, dict)},
                         "hidden_traits": [k for k, t in rs.traits.items()
@@ -564,6 +565,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._char_edit(data)
         if self.path == "/api/scene/edit":
             return self._scene_edit(data)
+        if self.path == "/api/scene/lines":
+            return self._scene_lines(data)
         if self.path == "/api/memory/edit":
             return self._memory_edit(data)
         if self.path in ("/api/ai", "/api/ai/preview"):
@@ -655,8 +658,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ruleset": {"id": rs.id, "name": rs.name, "fields": rs.sheet_fields,
                             "categories": [{"id": k, "name": rs.category_name(k)} for k in rs.categories],
                             "slots": [{"id": k, "name": (v or {}).get("name") or k} for k, v in rs.slots.items()],
-                            "items": {k: {"name": (v or {}).get("name") or k, "slot": (v or {}).get("slot"),
-                                          "durability": (v or {}).get("durability")}
+                            "items": {k: {"name": (v or {}).get("name") or k, "slot": (v or {}).get("slot")}
                                       for k, v in rs.items.items() if isinstance(v, dict)},
                             "conditions": list(rs.conditions.keys()),
                             "traits": list(rs.traits.keys())},
@@ -735,7 +737,8 @@ class Handler(BaseHTTPRequestHandler):
             if data is not None:
                 op = str(data.get("op") or "")
                 kw = {k: data[k] for k in ("name", "x", "y", "w", "h", "id", "kind", "note", "value",
-                                           "ow", "oh", "traits", "effects", "shape", "orient", "cells", "body", "owner") if k in data}
+                                           "ow", "oh", "traits", "effects", "shape", "orient", "cells", "body", "owner",
+                                           "conditions", "stats", "trait_values") if k in data}
                 if op == "move":               # "toward Durg", "north-east 3"…: like /move
                     who = gm.find_character(str(data.get("name", "")))
                     if not who:
@@ -1089,6 +1092,7 @@ class Handler(BaseHTTPRequestHandler):
             if not item:
                 return self._json({"error": f"Name the {op}."}, 400)
             key = "conditions" if op == "condition" else "traits"
+            vals = data.get("values") if op == "trait" and isinstance(data.get("values"), dict) else None
 
             def apply(st):
                 items = st.setdefault(key, [])
@@ -1096,6 +1100,16 @@ class Handler(BaseHTTPRequestHandler):
                     items.append(item)
                 elif not on and item in items:
                     items.remove(item)
+                if op == "trait":                    # how the trait is set for them ("captured": "inside")
+                    tv = st.get("trait_values") if isinstance(st.get("trait_values"), dict) else {}
+                    if on and vals:
+                        tv[item] = vals
+                    elif not on:
+                        tv.pop(item, None)
+                    if tv:
+                        st["trait_values"] = tv
+                    else:
+                        st.pop("trait_values", None)
 
             label = f"{name}: {'+' if on else '-'}{item}"
         else:
@@ -1112,6 +1126,23 @@ class Handler(BaseHTTPRequestHandler):
         kw = {k: data[k] for k in SCENE_KEYS if k in data}
         gm = GAME.gm
         GAME.submit_call("Updating the scene…", lambda: gm.scene_edit(op, **kw))
+        return self._json({"ok": True, "queued": True})
+
+    def _scene_lines(self, data):
+        """Change or delete one entry of the story: {start, end (lines, end excluded), old (those lines), text ("" deletes)}.
+        Checked now (so the page can say why not), done on the game thread (undo-able)."""
+        gm = GAME.gm
+        try:
+            start, end = int(data.get("start")), int(data.get("end"))
+        except (TypeError, ValueError):
+            return self._json({"error": "Which lines?"}, 400)
+        old, text = str(data.get("old") or ""), str(data.get("text") or "")
+        if GAME.busy:
+            return self._json({"busy": True, "message": "Wait for the turn to finish before editing the story."})
+        why = gm.scene_lines_check(start, end, old)
+        if why:
+            return self._json({"error": why})
+        GAME.submit_call("Editing the story…", lambda: gm.scene_lines_edit(start, end, old, text))
         return self._json({"ok": True, "queued": True})
 
     def _memory_edit(self, data):

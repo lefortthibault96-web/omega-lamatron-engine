@@ -23,15 +23,76 @@ Pick the active one in-game with `/ruleset <id>` (or the menu); it's remembered 
   "id": "risus",
   "name": "Risus",
   "rules_file": "rules.md",
-  "sheet":      { ... },
+  "entities":   { ... },
   "conditions": { ... },
-  "tables":     { ... },
+  "traits":     { ... },
+  "items":      { ... },
   "formulas":   { ... },
-  "actions":    { ... }
+  "actions":    { ... },
+  "phases":     { ... },
+  "prompts":    { ... }
 }
 ```
 
-## `sheet`: what a character sheet holds
+## How a ruleset reads: one block per thing
+
+Everything is written once, as one block of lines that says how it works, and shown wherever it matters:
+
+- **Entities** (characters, items, things on the map) have a kind, stats, traits and conditions. The kinds are yours (`entities`); the engine names none.
+- **A card** (trait, condition, item, kind) is one list, *What it does*: modifiers (change a stat, add to a prompt, allow or forbid actions, block sight, can be held…), moments (when they get it, each round, when someone moves into it…), reactions (it steps in while an action resolves: a reroll, a save) and the settings it needs where it's given (the Objective trait: "how is it captured?"). Put a rule on the card it belongs to, not an "if they have X" inside an action.
+- **Actions, formulas, goals, warnings, *Around you*, phases** are steps from one catalog (*The catalog*, at the end), each with its parameters.
+- **Prompts** are lists of parts; cards add their lines to the prompt they choose.
+
+Older ways of writing some of these still load and play the same; they are listed at the end, under *Older forms*.
+
+## `entities`: the kinds of thing in the game
+
+Every thing in the game is an entity: characters, items, things on the battle map, places. The ruleset names the **kinds** (the engine names none) on the editor's **Entities** page:
+
+```json
+"entities": {
+  "character": { "name": "Character", "for": "characters", "stats": { "panic": { "type": "number", "default": 0 } } },
+  "terrain":   { "name": "Terrain", "for": "map", "turns": false, "traits": ["blocks_sight"],
+                 "modifiers": [ ... ], "on": { "round_start": [ ... ] }, "reactions": [ ... ] }
+}
+```
+
+- **`for`**: where entities of this kind are kept: `characters`, `items` or `map`. The first kind for a place is the one things there are when they don't say; the map and items can have several kinds (terrain, objective…), characters one (its stats are the character sheet).
+- **An entity names its kind** with `kind`: a character's stats (`kind: terrain`), an object on the battle map (`"kind": "terrain"`).
+- **A kind is a card every entity of it has**: its `modifiers`, `on` (moments) and `reactions` work like a trait's, and `has(actor, trait, <kind id>)` is true for them. It isn't named in prompts or on cards unless a *How it is shown* modifier says so.
+- **`traits`**: the traits every entity of the kind has, on top of their own.
+- **`turns`**: `false` keeps entities of that kind out of turn order (a talking statue that never acts on its own).
+- **`stats`**: what their sheet holds, written like the older `sheet.fields` below. The characters' kind holds the characters' stats; a ruleset without one keeps them in `sheet.fields`.
+- A kind's id can't be the id of a trait or condition.
+
+### Factions, rosters and choosing
+
+**A faction is an entity.** A kind with `"is_group": true` (*Each one is a group* on the Entities page) is a group entity: a side, a regiment, a party, a guild. It has its own sheet (its kind's `stats`), traits, conditions and actions, and it sits in a group (`category`) like a character.
+
+- **Its members inherit its cards**: everyone of that group has the faction's traits and conditions on top of their own (not its kind). A cult is a trait on the faction: its modifiers and reactions reach every member. A modifier can still say who it is for with *Only when* (`self` = the member reading it): `{ "type": "stat", "stat": "wounds", "value": 1, "if": has(self, trait, snob) }`.
+- **Members read it as `side`**: `side.roster`, `side.toadies`, `has(side, trait, …)`. Changes to `side` are saved.
+- **It can play.** A phase's `"plays"`: `"characters"` (default), `"groups"` (only factions take turns: a muster, a campaign turn) or `"everyone"`. Its actions are written like anyone's and offered on its turn; who answers for it is the usual setting (the player, the LLM, the GM).
+- It is never on the battle map, and *list* / *Around you* don't name it.
+
+**A link stat** (`"type": "link"`) holds another entity's name: `commander`, `owner`, `belongs_to`. A path goes through it: `actor.commander.panic`; a list can keep those linked to someone (`linked: commander`, `linked_to: actor`: "my followers").
+
+**A list stat** (`"type": "list"`) holds entries: `{ "profile": "fodder", "name": "…", "items": [...] }` or any values. Read with *In a list* (`in_list`: how many fit, a total, the names, the entries; each entry read as `entry.<stat>`, its profile's stats and traits filled in), change with *Add to a list* / *Remove from a list*. Rosters, inventories, decks, a shop's stock.
+
+**Must hold** (a modifier on any card): a rule about whoever has it, and what to say when it fails.
+
+```json
+{ "type": "must_hold", "when": "before_play", "says": "A regiment has one Toff.",
+  "if": { "type": "condition", "op": "<=", "right": 1, "left": { "type": "in_list", "list": "actor.roster", "give": "count",
+          "if": { "type": "condition", "op": "contains", "left": { "type": "get", "path": "entry.traits" }, "right": "toff" } } } }
+```
+
+`when`: `before_play` (building: a roster, a character) or `always`. *Their rules hold* (`rules_hold`, `who`: a role or `groups` for every faction) is yes when they all pass: “at the end of each turn, if every faction's rules hold, end this phase now” (`end_phase`). Write limits as “at most” (they hold while building, so *Choose* can leave out picks that would break them) and the finished shape as one rule with `==`.
+
+**Choose** (`choose`): someone picks one option from `profiles`, `items`, `traits`, `conditions`, `entities` or any list, filtered by `if` (read as `option.<stat>`). With `add_to` the pick goes into that list, and options that would break a rule that holds now are left out; the question says what's still missing. Who decides: `answers` here, else the ruleset's `"answers"`: `gm` (the player / GM), `full` or `reasoning` (the LLM), `table` (with `table`). `save_as`: `{pick}` is its name, `{pick_entry.…}` the entry.
+
+**Bring them in** (`bring_in`): each entry of a list becomes someone at the table, in the list owner's group, on the battle map: inside an object with that name, trait or effect (`where`), else next to someone (`near`), else with their group. An entry named after someone out of play brings them back with their profile's stats.
+
+## Character sheets: where stats are kept, and stats read from text
 
 State is stored in each character's **frontmatter**, under the ruleset id, so one sheet can carry several systems:
 
@@ -62,7 +123,7 @@ Field types: `number`, `text`, `bool`, `list`, `map`, `derived`. A `conditions` 
 - `"prompt": [{"if": spec, "text": "You are strong"}, {"if": spec, "text": "You are weak"}, {"text": "…"}]`: in words. The bands are checked in order and the first that fits is said; one without `if` fits always; none fits: nothing. The number isn't sent. `text` takes `{actor.…}`.
 - `"prompt": spec`: a calculation that gives a text (`if(actor.panic >= 4, "You're close to breaking", "")`; empty: nothing).
 
-The words come after the numbers, one sentence each. Calculated (`derived`) fields take it too. On the **Character sheet** page: *What the prompt says about each stat*.
+The words come after the numbers, one sentence each. Calculated (`derived`) fields take it too. On the **Entities** page: click the stat on its kind, then *How they read it*.
 
 **Traits and conditions that change the sheet.** While a character has one, its modifiers (see `conditions`, `traits` below) can change what they read about themselves: `describe` (added to their description), `replace_description` (instead of it; the first one on the sheet wins), `reads` (how a stat reads meanwhile, like a field's `prompt` above; the first trait or condition to say so wins, before the field's own), `hide` (a stat left out) and `shown` (how the trait or condition itself is listed).
 
@@ -150,11 +211,13 @@ Conditions come and go during play (`/cond`). Traits are permanent features of a
 | `hide` | `stat` | that stat left out of their prompt |
 | `shown` | `prompt` (`name`, `description`, `text` with `text`, `hidden`), `card` (`shown`/`hidden`), `log` (`shown`/`hidden`: left out of the roll lines, for bookkeeping) | how the condition or trait itself appears |
 | `group` (traits) | see *Group entities* | several bodies, one sheet |
-| `around` (map traits) | `text`, `if` (optional) | see *The battle map in rules*: words added to an object's line in *Around you* |
+| `out` (traits, conditions, kinds) | `when` (a spec on the actor, e.g. `actor.models <= 0`) | out of play while it holds: off the battle map, out of turn order, nobody's target (a group entity is also out at 0 bodies). turnip28 puts it on the Character kind, so a Snob at 0 models leaves like a unit |
+| `around` (traits, kinds) | `text`, `if` (optional) | see *The battle map in rules*: words added to an object's line in *Around you* |
+| `impassable`, `blocks_sight`, `difficult`, `holdable` (traits, kinds) | — | what a map object with it does: nobody walks or stands there; nobody sees through it; each square costs 2; sides take and hold it (see *The battle map in rules*) |
 
 **Stats work like cards.** A sheet field can have a `modifiers` list too, for everyone: `"strength": {"type": "number", "modifiers": [{"type": "describe", "text": "You are strong.", "if": "actor.strength >= 5"}]}` says it only to the strong. Only `describe`, `replace_description` and `use_prompt` go there. In a prompt's order a stat is `stat:<field>`.
 
-- **Their own steps:** `"on": {"gained": [...], "round_start": [...], "round_end": [...], "removed": [...]}` runs steps like an action's, with whoever has it as the actor: when they get it, at the start or end of each round of a phase, when it goes. Their changes are applied; they reach the scene only when they roll dice.
+- **Their own steps:** `"on": {"gained": [...], "round_start": [...], "round_end": [...], "removed": [...]}` runs steps like an action's, with whoever has it as the actor: when they get it, at the start or end of each round of a phase, when it goes. On a map object's trait or kind, `enter`, `leave` and `stay` run for the character who moves in, moves out, or starts their turn inside it (that character is the actor). `out` runs when they go out of play (see the *Out of play when* modifier), once the action that did it is over; `{story}` is that action's story lines (else its roll line), `{line}` its roll line, `{by}` who acted. Their changes are applied; they reach the scene when they roll dice or tell a *Story line*.
 - Older files wrote the same as separate keys (`"modifiers": {"name": value}`, `"prompt"`, `"group"`, `"show_on_card"`, `"in_log"`). They still load; the editor saves them the new way.
 - A modifier's value or `if` is a number or a spec. Inside it, `self` is whoever carries the condition or trait (`self.con`).
 - Stat modifiers apply **by name, automatically**:
@@ -164,6 +227,8 @@ Conditions come and go during play (`/cond`). Traits are permanent features of a
 - The roll line lists what was applied (`Jane strength 14: bleeding -2`).
 - A modifier can be a **percentage** (`"percent": true`), typed `+20%` in the quick-edit cards. Flat amounts are added first, then all percentages together: (10 + 3) × 1.2. Whole numbers stay whole (rounded to the nearest). Percentages don't count in `bonus()`, which adds up flat amounts only.
 - When a ruleset defines `traits`, sheets get a `traits: []` list next to `conditions`.
+- `"min"` / `"max"` on a number stat (**Never below / Never above** in the editor): every change keeps it inside, whatever step or rule makes it. turnip28: panic 0 to 6.
+- One objective at a time: when a unit's move brings it within reach of two or more objectives, it takes the closest one only (a contest still makes each of them nobody's).
 - `"in_log": false` on a sheet field (or `log: "hidden"` in a condition's `shown`): its changes are left out of the roll lines (bookkeeping such as "acted"). They still happen.
 - `card: "hidden"` in `shown` keeps it off the character's card at the table. It still applies and stays on the full sheet.
 
@@ -189,25 +254,17 @@ A trait with a `group` modifier makes whoever has it a **group entity**: one cha
 
 Distances, reach and sight go from the nearest body to the nearest body. Moves keep the group together: every body has the whole distance to spend, and the shape is kept where there's room. On the battle map, drag moves the whole group and **Alt + drag** one body (refused if that splits the group). The bodies are kept in `Scenes/Active/battlemaps.json`. In the editor: *+ add a modifier* → *Group entity* on the trait's card. A lone officer can have a `group` with only a `count`: it then leaves the battle at 0 too.
 
-## `slots` and `items`: equipment, durability, states
+## `slots` and `items`: equipment
 
 ```json
 "slots": { "weapon": { "name": "Weapon" }, "armor": { "name": "Armor" } },
 "items": {
-  "chainmail": {
-    "name": "Chainmail", "slot": "armor", "durability": 50,
-    "stats": { "armor": 4 },
-    "modifiers": { "dodge_chance": -5 },
-    "states": [ { "at": 75, "name": "dented", "modifiers": { "dodge_chance": -5 } },
-                { "at": 30, "name": "torn",   "modifiers": { "damage_reduction": -1 } } ]
-  }
+  "chainmail": { "name": "Chainmail", "slot": "armor", "stats": { "armor": 4 }, "modifiers": [ ... ] }
 }
 ```
 
-- **Characters carry copies** under `items` in their stats, keyed by name: `Chainmail: {item: chainmail, durability: 37, equipped: true}`. Any catalog field can be overridden on the copy (`stats`, `durability_max`, `slot`…). An entry with no `item` is a one-off item.
-- **Durability** is optional; without it the item never wears. At 0 the item is **broken**: no stats, no modifiers.
-- **Numeric stats scale** with durability % (armor 4 at 60% → 2, rounded down). `"scale": false` turns that off. Text stats (dice) don't scale; use the `condition` stat (durability %) to scale a damage roll yourself.
-- **States** apply at or below a durability %; the lowest matching one wins. Their modifiers, and the item's own, count in `modifier_total` while the item is equipped.
+- **Characters carry copies** under `items` in their stats, keyed by name: `Chainmail: {item: chainmail, equipped: true}`. Any catalog field can be overridden on the copy (`stats`, `slot`…). An entry with no `item` is a one-off item.
+- **No built-in wear.** Items have no durability of their own any more: a ruleset that wants it gives its item kind a `durability` stat (see `entities`) and the rules that lower it. Older files' `durability`, `scale` and `states` are kept and ignored.
 - **Who can use it:** `"who"`, a yes/no formula over the one carrying it (`{"type": "has", "target": "actor", "kind": "trait", "name": "snob"}`), and `"who_text"`, said when someone else gets it ("only Snobs carry them"). A sheet that carries an item its owner can't use isn't saved, the **Give** list only offers what they can use, and the *Ready an item* step refuses it. A calculated stat can read an item with `item_stat` and `"target": "self"` (e.g. `weapon` = the `kind` stat of what's in the weapon slot), so everything that reads the stat follows when the item changes.
 - One equipped item per slot. Items dropped by disarms lie **on the ground** (`Scenes/Active/ground.json`); the party panel lists them, with "Give to…" and discard.
 
@@ -297,29 +354,6 @@ An empty result leaves the piece out. A formula that fails falls back to the eng
     - `just_talk` (deny it): on their go a character has to pick an action; *none* isn't offered. Give everyone something they can always do (a "Hold"). A choice that can't be used is never replaced by a guess: it's written to `Logs/unusable_answers.md` and asked again, up to *Tries per decision* times.
     - `comment` (allow it): whoever decides can first say something about the last action (prompt `comment`), once a turn, then they choose. It doesn't limit the other actions: `{"allow": ["comment"]}` allows everything.
   The running phase is kept in `Scenes/Active/phase.json`.
-- **Older form of a phase (still loads and plays the same).** Without `turns`, a phase reads the fields below; the editor shows it as before, with **Switch to the new form** (its `hooks` are kept and still run, before the events' steps).
-    - `order`: `alternate` (sides take turns, see below), `free` (you pick who acts, as without phases), `initiative` (`initiative`: a formula worked out for each character in the scene, highest first, e.g. `actor.dex + roll(1d20)`; `reroll: true` works it out again each round) or `groups` (`groups`: group ids, in order; table order within a group). With an order, the next character becomes active after each turn; after the last one the round ends. Next skips a turn.
-    - `order: "alternate"`: one character of a side acts, then one of the next side, each once a round. `groups`: the sides. `sides` says how allied kinds (see `allies` under `categories`) play here: `"groups"` (default): each kind takes its own turns; `"allies"`: allied kinds play as one side. You can also group kinds by hand: a list inside `groups` is one side (`"groups": [["red", "red_reserve"], "blue"]`). In the editor: *How allied groups play*. `first`: who starts, a group, `"roll"` (a roll-off, the default) or `"same"` (as in the phase before). `stages`: `[{"name": "Officers", "if": spec}, {"name": "The rest"}]`, everyone a stage fits acts before the next stage, and the side that finishes a stage first starts the next one. `pick`: a value spec, the highest of the side is proposed first (you can click another of that side). An action can make someone act next, inside the same go, with the `activate` step.
-      A stage's `through`: the id of an action, for someone who can go alone **or have someone else act** (an officer's order). Everyone that action can target is then a possible choice too: picking them plays that action first (the officer is done for the round) and they act at once. The action isn't offered by itself while a `chooser` is there.
-      Each new round writes a line in the scene ("— The battle, round 2 of 4 —"), and with `victory.score` characters read the score so far.
-    - `chooser` (order `alternate`): `{"who": spec, "prompt": "who_next"}`. Each time a side's go comes, one character of that side decides **who goes next**, with that prompt and nothing else: one call, no speech, no action of their own. Their reason is then given to the one who goes, as their orders. `who`: the highest of the side decides, whether they have acted or not; 0 = never. `"actions": true`: they also decide **what** that one does. Each action someone could take is an option ("Blue Stump Gun: Stand by"); the one picked can then only do that, and still chooses the details (where to, which of several targets). An action with nothing left to choose or aim at is done at once, without a call. With one option left nobody is asked. At the table the **What they can do** panel shows the same list and you can pick instead (`/act <who> activate @<name>`). Nobody fits `who` (they're all out): the first in line goes, as without a chooser.
-      `prompt` can have `"why": false`: they say who, and no reason.
-    - `checkpoint` (any order): when the scene gets a new **checkpoint** on its own. `"round"`: after every round, and when the phase ends; `"end"`: only when it ends; nothing: only when you make one (**New checkpoint**, `/t`). A checkpoint isn't a turn: it cuts the scene in parts, so the part that ends is summarised, the characters keep their memories of it, and their prompts stay short (Settings → Context and summaries says how many stay in full). It comes after the `round_end` steps and before the next round's first line; the result of a `victory` opens the new one. It belongs to the go that ended the round: Undo takes both back. Each one costs a summary (one LLM call, plus one per character who keeps memories), so for short rounds prefer `"end"`.
-    - `must_act: true` (any order): on their go a character has to pick one of the actions. *none* (just talk) isn't offered, neither to reasoning characters nor on the action table. Without it, a small model often describes a step or an order in words and picks *none*: nothing happens and the go is used up. Give everyone something they can always do (a "Hold"). A choice that can't be used (no such action, a goal or a target missing, unreadable) is never replaced by a guess: it's written to `Logs/unusable_answers.md` with the prompt, and asked again with the reason, up to *Tries per decision* times (Settings → Model). After that the turn stops and nothing is done.
-    - `comment: true` (or the text of that option): whoever decides what to do can first pick *comment* and say something about the last action, asked with the prompt `comment`. It doesn't end their turn: they're asked again right away, without that option. Once a turn, only when there is an action to comment on. Someone who gives or carries out an order isn't asked: they choose nothing, or only the order.
-    - `hints` (any order): `[{"if": spec, "text": "…"}]`. Extra guidance for whoever's turn it is, when `if` holds for them, e.g. "nobody to order: move to someone you can order". Read with the GM's words, by a character who decides. Not written in the scene.
-    - `victory` (orders `groups` and `alternate`): `{"score": spec, "lost": spec}`, worked out for each side. `lost` is checked after every turn: when only one side is left, it wins and the phase ends. `score` is compared when the `rounds` run out.
-    - `rounds` (optional): the phase ends after that many rounds; `next` (optional): the phase that starts when this one ends.
-    - `prompt` (optional): the id of a prompt (see `prompts`) that builds the turns while the phase lasts: its `parts` go in or stay out (over `prompt_parts`), and its `blocks` are added to *The GM says*. In the editor: *Turn prompt*.
-    - `actions`: `{"allow": []}` (no actions at all: they just talk), `{"allow": [...]}` (only these) or `{"deny": [...]}` (all but these): action ids, `#tag`, or the built-ins `move`, `go`, `ask_gm`. Actions that aren't allowed are offered neither to reasoning characters nor on the action table.
-    - `hooks`: `phase_start`, `round_start`, `turn_start`, `turn_end`, `round_end`, `phase_end`, each a list of steps run in order, inside the undo step:
-      `{"type": "do", "lines": ["/mod {who} gold +2d6", "Text written to the scene."]}` (commands `/mod` `/set` `/cond` `/trait` `/r`),
-      `{"type": "action", "action": "charm_check", "against": "main"}` (rolls an action, like `turn_start` at the top level),
-      `{"type": "ask_gm", "text": "Anyone changes equipment?", "choices": [{"label": "Yes", "lines": [...]}]}` (no choices: your answer is written to the scene),
-      `{"type": "ask_character", "text": "Rest or keep watch?", "choices": [{"label": "Rest", "lines": ["/mod {who} stamina +5"]}, {"label": "Keep watch"}]}` (the character's model picks, with the decision model).
-      Turn hooks are for the character whose turn it is; phase and round hooks run once, or `"who": "each"` for each character in the scene. Optional `"kinds": [group]` and `"if": formula` (e.g. `actor.gold < 10`). In lines: `{who}`, `{round}`, `{phase}`.
-    The running phase is kept in `Scenes/Active/phase.json`.
-    Steps can also be `{"type": "change", "on": "place" | "world" | "who", "path": "alert", "op": "add" | "sub" | "set", "value": formula}`, `{"type": "trait", "on": "place" | "world" | "who", "trait": "cleared", "add": true}` (on `who`: a condition) and `{"type": "spawn", "what": "Prison mobs", "count": formula}` (copies from a roll table, whose entries name sheets, or of a sheet, into the place; `{place.table}` reads a place stat). Phase and round steps can run `"who": "each_place"`: once for each map place (their `if` reads `place.*`).
 - `place_sheet` and `world_sheet` (optional, top level): map places and the world as sheets, used only for the map. Edit them on the **Places & world** page.
   - `fields`: `{"alert": {"type": "number" | "text" | "bool", "default": 0, "shown": true}}` (`shown`: written in the characters' prompts). Every place has the place fields; the world has the world fields. Values are kept per game in `Scenes/Active/map_state.json`, and set by hand on the map.
   - `place_sheet.traits`: `{"cleared": {"name": "Cleared", "description": "...", "shown": true}}`, tags a place can have. On a hexcrawl world map (the grid picker in the **Map** view: free places, or hexes flat-top / pointy-top), they are the terrain too: **Paint terrain** gives hexes a trait, every hex next door is a way out (characters read its direction and its shown traits, e.g. "north-east → Hex 6,2, Forest"), an empty hex becomes a place ("Hex 6,2") when someone goes there or it gets painted or named, and characters also read how many hexes away the named places are.
@@ -348,15 +382,7 @@ An empty result leaves the piece out. A formula that fails falls back to the eng
 
 Switches of your own, changed on the **Options** page of the editor. Actions and formulas read the one in force as `rules.charge_reroll` (a text, e.g. `if rules.charge_reroll == "ask":`). No `value`: the first choice. New ones are added in **Raw JSON**.
 
-## `turn_start`: rolls at the start of a turn (old form)
-
-Use a phase's `turn_start` moment instead (**Phases** page): it runs any steps, including `action`. Files with this top-level list keep loading and playing, but the editor no longer has a page for it.
-
-```json
-"turn_start": [ { "kinds": ["mob"], "action": "charm_check", "against": "main" } ]
-```
-
-When the turn of a character of one of `kinds` starts (no `kinds` = everyone), the game resolves `action` (skipped silently when its `requires` isn't met) with them as the actor, before the LLM decides what to do. `against` is a kind: the target is the first character of that kind at the table, and the roll is skipped if there's none. The roll line goes into the scene, and undo / try again cover it. Typical use: the action gives or removes a condition (`friendly`), and other actions check it in `requires`.
+A house rule can also be a whole rule written on cards and switched on or off. turnip28's *Last words*: the Character kind's `out` moment says, `if rules.last_words == "on"`: keep `{story}` in the stat *Last scene*, tell "{actor} died", give the trait *Dead*. Dead's `gained` moment is **Acts next** (`"again": "yes"`: even though they're out of play), and its *Use another prompt* is `last_words` ("You died. The scene: {scene}. Describe your last moments and words."). Their last turn has no actions, so no decision is asked: they just speak.
 
 ## `profiles` and `battles`: ready-made units and set-ups
 
@@ -431,7 +457,7 @@ A goal:
 - `story` (optional): how the move is told in the story lines (third person): `{"met": "moves{through} and takes {goal}", "short": "heads{through} for {goal}, but isn't there yet"}` (`short`: not there yet; one text: both). `{through}` is " through South bog" when it crossed bad ground. After the move, `walk` sets `doing` to it, for an action's `story` step: `"{actor} {doing}"`.
 - `far: true`: also offered when it's too far for this time, as a step that way. `held: false`: not the ones their side already holds. `contested` (objectives, by the `capture` rule): `false`: only where no foe stands, `true`: only where some do. Two goals then keep the names honest: "take {goal}" and "contest {goal}" (a model believes the name of an option more than the note under it). `once: true`: not when it's already so for one of them (already in some officer's range). `max` (3): at most so many, nearest first; whatever their orders name is always offered.
 
-**Which moves offer a goal.** A goal can say which actions it's for, with `applies_to` (the same as for warnings, below):
+**Which moves offer a goal** (*Offered on* in the editor). A goal can say which actions it's for, with `applies_to` (the same as for warnings, below):
 
 ```json
 "take":  { "text": "take {goal}", …, "applies_to": { "tags": [["move"]] } },
@@ -502,11 +528,9 @@ Give the answer to `walk` as its `how`, with the distance really rolled: the squ
 - The `board` ask `threats` only counts warnings written the older way.
 - In formulas: `@board(ask: "threats")` is the names of the foes whose closest target they are (with `any: true`: those who can pick them anyway), empty when there are none.
 
-**Wording.** `"battlemap": {"words": {"friend": "ally", "around_line": "{name} ({label}): {where}"}}` changes how the *Around you* list and what a move would come to read, one line at a time. Words in braces are filled in by the game. Each word left out keeps its default (`wording.py` lists them all).
-
 **Around you, built from steps.** `"battlemap": {"around": {"title": "Around you (…)", "short_title": "…", "empty": "nothing else is on the map", "steps": [ … ]}}` replaces the built-in list (and its `words`). The steps run for each character (the actor); every `say` line is one line of the list (a text with several lines gives several). The editor's *Write it as steps* starts from today's list: a `list` of everything in sight, nearest first, each line written by the formulas `around_character` and `around_object` (which see the list's variables: `shared_variables`). A list on the battle map gives each one `{where}` ("3 squares north-east", "its edge is next to you (south)"), and map objects `{size}`, `{trait_names}`, `{owner_name}`, `{note}`, `{you_are_in}` and `{card_notes}`.
 
-**What map things add.** A map trait in `"battlemap": {"traits": {…}}`, or an entry named after a kind of object (`"objective"`), can have a `modifiers` list of `around`: `{"type": "around", "text": "you could take it this turn", "if": "distance <= actor.move"}`. For every object with that trait or of that kind, its text is added to the object's `{card_notes}` (several joined with "; "), for whoever reads the list (`actor`); its `if` reads the object's `{distance}`, `{would_take}`, `{contested}` and the rest of the list's variables. The decide prompt leaves out objects that goals already talk about, but keeps those a card added to. On the **Dynamic context** page: *What map things add to Around you*.
+**What map things add.** A trait (such as *objective*), or a kind of map object (an entity), can have `around` in its `modifiers` (older files: a map trait in `"battlemap": {"traits": {…}}`, which the editor moves to the Traits and Entities pages): `{"type": "around", "text": "you could take it this turn", "if": "distance <= actor.move"}`. For every object with that trait or of that kind, its text is added to the object's `{card_notes}` (several joined with "; "), for whoever reads the list (`actor`); its `if` reads the object's `{distance}`, `{would_take}`, `{contested}` and the rest of the list's variables. The decide prompt leaves out objects that goals already talk about, but keeps those a card added to. On the **Dynamic context** page: *What map things add to Around you*.
 
 You can still click a square, or use `toward X`. Goals, warnings and the wording are edited on the **Dynamic context** page, which also previews what a character at the table would read with your changes; and on the action's parameter (*a reason to move*). The pages of an action and of a trait say which warnings and goals concern them.
 
@@ -587,11 +611,28 @@ The id `after_roll` is special too: with the option `speak_after`, it's what a c
 ## The battle map in rules
 
 ```json
-"battlemap": { "speed": 6, "traits": { "cover": { "name": "Cover" } }, "capture": { "range": 1, "trait": "follower" } }
+"battlemap": { "speed": 6, "capture": { "range": 1, "trait": "follower", "condition": "held" } }
+"traits":   { "bog": { "name": "Bog", "modifiers": [ { "type": "difficult" } ], "on": { "enter": [ … ] } } }
+"traits":   { "objective": { "name": "Objective",
+                "asks": [ { "name": "captured", "label": "How is it captured?",
+                            "choices": [ ["inside", "by standing in it"], ["next_to", "by standing next to it"] ] } ],
+                "modifiers": [ { "type": "holdable", "within": { "type": "if",
+                    "condition": { "type": "condition", "op": "==", "left": { "type": "var", "name": "captured" }, "right": "inside" },
+                    "then": 0, "else": 1 } } ] } }
+"entities": { "terrain": { "name": "Terrain", "for": "map", "turns": false } }
+"battles":  { "long_march": { "objects": [ { "name": "Old statue", "kind": "terrain", "traits": ["objective"],
+                                             "trait_values": { "objective": { "captured": "next_to" } } } ] } }
 ```
 
-- `traits`: more traits for map objects, next to the built-in `impassable`, `blocks_sight`, `difficult`, `dangerous`. They do nothing by themselves; rules ask for them with `board`.
-- `capture`: objects of kind *objective* are held by a side (allied kinds hold them together). After each action or move, a side with someone within `range` squares (who has `trait`, when given) takes it; with two sides there nobody holds it; with nobody there it stays as it was. `"when"` (optional): `"turn"` (default) looks only at where everyone stands once the whole go is over; `"move"` looks each time a move ends, so a unit whose action has several moves (a march, then a free dash) or that makes another run takes an objective it stopped at and keeps it when it goes on. Passing by without stopping never counts. `"says": {"take": "you'd take {objects}", "contest": "you'd only contest {objects}: {foes} is there too"}` (optional): said with each goal about where that move would leave them, when it's the case.
+- **Things on the map are entities.** Each has a `kind` (an entity of the ruleset, for `map`), `traits` (ordinary traits), `conditions` and `stats`. What it does comes from its kind's and traits' cards, written like any card:
+  - modifiers `impassable` (nobody walks or stands there), `blocks_sight`, `difficult` (each square costs 2), `holdable` (sides take and hold it; `within`: how many squares away someone must stand to take it, 0 meaning inside it, default the capture `range`), `around` (words added to its line in *Around you*);
+  - moments `enter`, `leave` and `stay` (at the start of the turn of someone inside): steps with that character as the actor.
+  - A trait with no card named `impassable`, `blocks_sight` or `difficult` still does that (older files), and a ruleset with no `holdable` card treats kind *objective* as holdable. A trait with nothing on its card does nothing by itself; rules ask for it with `board`.
+  - **A card can need a setting where it's given** (`asks`, on traits and entities): each has a `name`, a `label` and `choices` (`[value, words]` pairs). Whatever gets the card sets it right there, in `trait_values` (`{"objective": {"captured": "inside"}}`): a thing on the map (its side panel shows "Objective: [by standing in it ▾]"), a character (*Give a trait*) or an entity kind (*They start with the traits*; its things inherit the setting). The card's own modifiers read the value as a variable of that name, so the card both asks and says what each choice does. A setting that's missing is a problem the ruleset check reports. (An older `default` on the question still counts as an answer.)
+  - **Characters can be held too** (a VIP): a character whose traits or kind have `holdable` is taken like an objective by a side standing within its `within`. Who holds them is their condition (the capture `condition`, `held`), with the side in `condition_values` (`{"held": {"by": "blue"}}`); they count toward the objectives a side holds.
+  - A `kind` filter (in `list`, goals' "to") matches a thing's kind **or** one of its traits, so `"kind": "objective"` finds any building, statue or post that has the trait *objective*.
+  - Older files' `effects` (commands per moment) still run; an object of kind `objective` from an older file still counts as holdable.
+- `capture`: objects that can be held (`holdable`) are held by a side (allied kinds hold them together). After each action or move, a side with someone within `range` squares (who has `trait`, when given) takes it; with two sides there nobody holds it (who holds it is its `condition`, default `held`, stored with the side: `{"id": "held", "by": "red"}`); with nobody there it stays as it was. `"when"` (optional): `"turn"` (default) looks only at where everyone stands once the whole go is over; `"move"` looks each time a move ends, so a unit whose action has several moves (a march, then a free dash) or that makes another run takes an objective it stopped at and keeps it when it goes on. Passing by without stopping never counts. `"says": {"take": "you'd take {objects}", "contest": "you'd only contest {objects}: {foes} is there too"}` (optional): said with each goal about where that move would leave them, when it's the case.
 - The `board` spec asks the map something. `from` is `"actor"` unless you say otherwise (`"there"`: where the last `plan_move` would leave the actor), `to` is `"target"`; both take a role or a name.
 
 | `ask` | gives |
@@ -603,7 +644,7 @@ The id `after_roll` is special too: with the option `speak_after`, it's what a c
 | `behind` | the share of `from`'s bodies with an object with `trait` between them and `to`, no more than `within` (3) squares from them |
 | `owned` | how many objectives the side holds (`side`: a group; else the actor's, or the side being scored) |
 | `standing` | how many of the side are still on the map (with `trait`, when given) |
-| `reachable` | a text, for prompts: the objects of `kind` (or with `trait`; `foes` and `friends` are kinds too, and several can be given: `"foes, objective"`) that `from` can get `within` (1) squares of, moving up to `distance`: "Objective 5 (7 squares away, held by the enemy, WARNING: crosses South bog (dangerous))". Optional: `beyond` (only what's further than that), `most` (at most so many of each kind, nearest first), `held: false` (not those its side already holds), `contested: false` / `true` (objectives: only where no foe stands / where some do) |
+| `reachable` | a text, for prompts: the objects of `kind` (or with `trait`; `foes` and `friends` are kinds too, and several can be given: `"foes, objective"`) that `from` can get `within` squares of (unsaid: a thing that can be held, as close as taking it needs, from its *Can be held* setting; anything else 1), moving up to `distance`: "Objective 5 (7 squares away, held by the enemy, WARNING: crosses South bog (dangerous))". Optional: `beyond` (only what's further than that), `most` (at most so many of each kind, nearest first), `held: false` (not those its side already holds), `contested: false` / `true` (objectives: only where no foe stands / where some do) |
 | `new_targets` | a text, for prompts: the foes that would become the closest in sight, `within` range, after a move of up to `distance`, and aren't already; same warning |
 | `held` | who holds the object `to`, seen from `from`: `"ours"`, `"theirs"`, or empty (nobody) |
 | `contested` | yes/no: foes of `from` stand on the objective `to` (by the `capture` rule) |
@@ -643,6 +684,54 @@ Two steps only work in a reaction: **Roll again** (`reroll`, the roll once more,
 
 When several cards react at the same moment they run in the action's `"reaction_order": {"roll:charge": ["close_combat", "coherency"]}`, then in sheet order. The editor's “Reacting here” list on the action's page sets it by dragging. A moment reached again while its reactions run (a rerolled roll) doesn't call them again. When goals or option lines only look ahead, a reroll isn't rolled.
 
+## Older forms (they still load)
+
+Files written before the current forms keep loading and playing the same. The editor shows most of them with a button to turn them into the current form. Write new rules the current way.
+
+### A phase without `turns`
+
+Without `turns`, a phase reads the fields below; the editor shows it as before, with **Switch to the new form** (its `hooks` are kept and still run, before the events' steps).
+    - `order`: `alternate` (sides take turns, see below), `free` (you pick who acts, as without phases), `initiative` (`initiative`: a formula worked out for each character in the scene, highest first, e.g. `actor.dex + roll(1d20)`; `reroll: true` works it out again each round) or `groups` (`groups`: group ids, in order; table order within a group). With an order, the next character becomes active after each turn; after the last one the round ends. Next skips a turn.
+    - `order: "alternate"`: one character of a side acts, then one of the next side, each once a round. `groups`: the sides. `sides` says how allied kinds (see `allies` under `categories`) play here: `"groups"` (default): each kind takes its own turns; `"allies"`: allied kinds play as one side. You can also group kinds by hand: a list inside `groups` is one side (`"groups": [["red", "red_reserve"], "blue"]`). In the editor: *How allied groups play*. `first`: who starts, a group, `"roll"` (a roll-off, the default) or `"same"` (as in the phase before). `stages`: `[{"name": "Officers", "if": spec}, {"name": "The rest"}]`, everyone a stage fits acts before the next stage, and the side that finishes a stage first starts the next one. `pick`: a value spec, the highest of the side is proposed first (you can click another of that side). An action can make someone act next, inside the same go, with the `activate` step.
+      A stage's `through`: the id of an action, for someone who can go alone **or have someone else act** (an officer's order). Everyone that action can target is then a possible choice too: picking them plays that action first (the officer is done for the round) and they act at once. The action isn't offered by itself while a `chooser` is there.
+      Each new round writes a line in the scene ("— The battle, round 2 of 4 —"), and with `victory.score` characters read the score so far.
+    - `chooser` (order `alternate`): `{"who": spec, "prompt": "who_next"}`. Each time a side's go comes, one character of that side decides **who goes next**, with that prompt and nothing else: one call, no speech, no action of their own. Their reason is then given to the one who goes, as their orders. `who`: the highest of the side decides, whether they have acted or not; 0 = never. `"actions": true`: they also decide **what** that one does. Each action someone could take is an option ("Blue Stump Gun: Stand by"); the one picked can then only do that, and still chooses the details (where to, which of several targets). An action with nothing left to choose or aim at is done at once, without a call. With one option left nobody is asked. At the table the **What they can do** panel shows the same list and you can pick instead (`/act <who> activate @<name>`). Nobody fits `who` (they're all out): the first in line goes, as without a chooser.
+      `prompt` can have `"why": false`: they say who, and no reason.
+    - `checkpoint` (any order): when the scene gets a new **checkpoint** on its own. `"round"`: after every round, and when the phase ends; `"end"`: only when it ends; nothing: only when you make one (**New checkpoint**, `/t`). A checkpoint isn't a turn: it cuts the scene in parts, so the part that ends is summarised, the characters keep their memories of it, and their prompts stay short (Settings → Context and summaries says how many stay in full). It comes after the `round_end` steps and before the next round's first line; the result of a `victory` opens the new one. It belongs to the go that ended the round: Undo takes both back. Each one costs a summary (one LLM call, plus one per character who keeps memories), so for short rounds prefer `"end"`.
+    - `must_act: true` (any order): on their go a character has to pick one of the actions. *none* (just talk) isn't offered, neither to reasoning characters nor on the action table. Without it, a small model often describes a step or an order in words and picks *none*: nothing happens and the go is used up. Give everyone something they can always do (a "Hold"). A choice that can't be used (no such action, a goal or a target missing, unreadable) is never replaced by a guess: it's written to `Logs/unusable_answers.md` with the prompt, and asked again with the reason, up to *Tries per decision* times (Settings → Model). After that the turn stops and nothing is done.
+    - `comment: true` (or the text of that option): whoever decides what to do can first pick *comment* and say something about the last action, asked with the prompt `comment`. It doesn't end their turn: they're asked again right away, without that option. Once a turn, only when there is an action to comment on. Someone who gives or carries out an order isn't asked: they choose nothing, or only the order.
+    - `hints` (any order): `[{"if": spec, "text": "…"}]`. Extra guidance for whoever's turn it is, when `if` holds for them, e.g. "nobody to order: move to someone you can order". Read with the GM's words, by a character who decides. Not written in the scene.
+    - `victory` (orders `groups` and `alternate`): `{"score": spec, "lost": spec}`, worked out for each side. `lost` is checked after every turn: when only one side is left, it wins and the phase ends. `score` is compared when the `rounds` run out.
+    - `rounds` (optional): the phase ends after that many rounds; `next` (optional): the phase that starts when this one ends.
+    - `prompt` (optional): the id of a prompt (see `prompts`) that builds the turns while the phase lasts: its `parts` go in or stay out (over `prompt_parts`), and its `blocks` are added to *The GM says*. In the editor: *Turn prompt*.
+    - `actions`: `{"allow": []}` (no actions at all: they just talk), `{"allow": [...]}` (only these) or `{"deny": [...]}` (all but these): action ids, `#tag`, or the built-ins `move`, `go`, `ask_gm`. Actions that aren't allowed are offered neither to reasoning characters nor on the action table.
+    - `hooks`: `phase_start`, `round_start`, `turn_start`, `turn_end`, `round_end`, `phase_end`, each a list of steps run in order, inside the undo step:
+      `{"type": "do", "lines": ["/mod {who} gold +2d6", "Text written to the scene."]}` (commands `/mod` `/set` `/cond` `/trait` `/r`),
+      `{"type": "action", "action": "charm_check", "against": "main"}` (rolls an action, like `turn_start` at the top level),
+      `{"type": "ask_gm", "text": "Anyone changes equipment?", "choices": [{"label": "Yes", "lines": [...]}]}` (no choices: your answer is written to the scene),
+      `{"type": "ask_character", "text": "Rest or keep watch?", "choices": [{"label": "Rest", "lines": ["/mod {who} stamina +5"]}, {"label": "Keep watch"}]}` (the character's model picks, with the decision model).
+      Turn hooks are for the character whose turn it is; phase and round hooks run once, or `"who": "each"` for each character in the scene. Optional `"kinds": [group]` and `"if": formula` (e.g. `actor.gold < 10`). In lines: `{who}`, `{round}`, `{phase}`.
+    The running phase is kept in `Scenes/Active/phase.json`.
+    Steps can also be `{"type": "change", "on": "place" | "world" | "who", "path": "alert", "op": "add" | "sub" | "set", "value": formula}`, `{"type": "trait", "on": "place" | "world" | "who", "trait": "cleared", "add": true}` (on `who`: a condition) and `{"type": "spawn", "what": "Prison mobs", "count": formula}` (copies from a roll table, whose entries name sheets, or of a sheet, into the place; `{place.table}` reads a place stat). Phase and round steps can run `"who": "each_place"`: once for each map place (their `if` reads `place.*`).
+
+### `turn_start` at the top level
+
+Use a phase's `turn_start` moment instead (**Phases** page): it runs any steps, including `action`. Files with this top-level list keep loading and playing, but the editor no longer has a page for it.
+
+```json
+"turn_start": [ { "kinds": ["mob"], "action": "charm_check", "against": "main" } ]
+```
+
+When the turn of a character of one of `kinds` starts (no `kinds` = everyone), the game resolves `action` (skipped silently when its `requires` isn't met) with them as the actor, before the LLM decides what to do. `against` is a kind: the target is the first character of that kind at the table, and the roll is skipped if there's none. The roll line goes into the scene, and undo / try again cover it. Typical use: the action gives or removes a condition (`friendly`), and other actions check it in `requires`.
+
+### `battlemap.words`
+
+**Wording.** `"battlemap": {"words": {"friend": "ally", "around_line": "{name} ({label}): {where}"}}` changes how the *Around you* list and what a move would come to read, one line at a time. Words in braces are filled in by the game. Each word left out keeps its default (`wording.py` lists them all).
+
+### Other older keys
+
+- `sheet.fields` (instead of the characters' kind's `stats`), `rounds` and `next` on a phase (instead of the *Lasts … rounds* and *Then start a phase* steps), `"threats"` (one warning, instead of `battlemap.warnings`), map traits in `battlemap.traits` (instead of the Traits and Entities pages), `effects` on map objects (commands per moment, instead of the cards' moments), objects of kind `objective` (instead of the trait *objective*), a question's `default` (instead of a setting given where the trait is), the combined `actions` modifier (instead of *Allows* and *Forbids*), and `aim` / `range` on actions (instead of conditions in `requires`).
+
 ## Specs: how an action resolves
 
 A spec is a JSON tree. Literals (`3`, `"text"`, `true`) are allowed anywhere. Strings may contain `{placeholders}`: a param name, a variable, `actor`, `target`, `outcome`, or a path like `actor.cliches.{cliche}.level`.
@@ -656,7 +745,7 @@ A spec is a JSON tree. Literals (`3`, `"text"`, `true`) are allowed anywhere. St
 | `get` | `path`, optional `default` | value at `actor.…` / `target.…` / `vars.…` / `ground.…` (and `self.…` inside a modifier), or the running phase: `phase.id`, `phase.name`, `phase.round`, `phase.rounds`, `phase.last_round`, `phase.turn`, `phase.turns` (this round's turns, counted so far / in all; 0 in a free order), `phase.last_turn` (missing when no phase runs). Missing (e.g. an NPC with no sheet) → `default`, else the GM is asked |
 | `set_var` / `var` | `name`, `value` | store / read a variable |
 | `dice_roll` | `formula` **or** `count`, `sides`, `modifier`; `label` | the total (recorded in the roll line) |
-| `dice_pool` | `count`, `at_least`, `sides` (6), optional `beyond`, `ones`, `label` | how many dice show `at_least` or more; a 1 always fails. `at_least` above the sides (7+ on a d6): with `beyond`, a die on its highest face is rolled again and needs `beyond`; without it nothing succeeds. `ones`: a variable that gets the number of unmodified 1s |
+| `dice_pool` | `count`, `at_least`, `sides` (6), optional `beyond`, `ones`, `label` | how many dice show `at_least` or more; a 1 always fails. `at_least` above the sides (7+ on a d6): with `beyond` (unsaid: the ruleset's `"dice": {"improbable": N}`, set under **Options → Dice**), a die on its highest face is rolled again and needs that; without either nothing succeeds. turnip28 says `"dice": {"improbable": 4}` once: a 6, then 4+. `ones`: a variable that gets the number of unmodified 1s |
 | `repeat` | `steps`, `until`, optional `max` (20) | does the steps at least once, then again until `until` is true |
 | `board` | `ask`, and see *The battle map in rules* | number or yes/no |
 | `walk` | `distance`, and `how` (`"toward X"`, `"away from X"`, `"north"`, `"to 12,9"`) or `charge` (who it may touch); `who` (actor), `trait` (dangerous) | squares moved. Sets the variables `moved`, `doing` (the move told: its goal's `story`, else "moves[ through …]"; "" when it didn't move), `through` (" through South bog" or ""), `contact` (a charge reached its target), `met` (they got where they wanted to go, or did what the goal says), `toward` (with a goal about a foe, like "get Durg in range": that foe; else empty) and `crossed` (how many objects with `trait` it went through) |
@@ -683,8 +772,7 @@ A spec is a JSON tree. Literals (`3`, `"text"`, `true`) are allowed anywhere. St
 | `formula` | `name`, `args: {input: value}` | the result of one of the ruleset's formulas |
 | `modifier_total` | `target` (actor/target/`self`/a variable holding one), `key` | sum of that key over the target's conditions and traits; the breakdown is added under the roll line. NPC with no sheet → 0 |
 | `has` | `target`, `kind` (condition/trait/item/equipped), `name` | bool. `item`: carries it (name or id). `equipped`: has a working item in the slot named `name`. For an NPC with no sheet, the GM is asked |
-| `item_stat` | `target`, `slot`, `stat`, optional `default` | the stat of the item equipped in that slot, scaled by durability. Specials: `condition` (%), `durability`, `state`, `name`. Nothing there or broken → `default` (else 0) |
-| `wear` | `target`, `slot`, `amount` | lowers that item's durability (state and breaking follow) |
+| `item_stat` | `target`, `slot`, `stat`, optional `default` | the stat the item equipped in that slot gives (its `stats`), or `name`. Nothing there or broken → `default` (else 0) |
 | `disarm` | `target`, `slot`, `to` (ground/actor/bag) | takes the item out of the slot: on the ground, to the actor, or unequipped |
 | `equip` | `target`, `item` | readies one of their items (name or id); whatever was in that slot goes to the bag |
 | `pick_up` | `target`, `item`, `equip` (default true) | takes an item from the ground |
@@ -711,7 +799,7 @@ The engine declares every step and value once, in `catalog.py`: its group, its p
 | `set_var` | flow | step | Remember: Keeps a value under a name, to use it later (e.g. a roll). | `name`, `value`? |
 | `ask_dm` | flow | both | Ask the GM: Asks you during play, e.g. a difficulty. | `prompt`?, `kind`? (number / text / bool), `default`?, `label`? |
 | `repeat` | flow | step | Repeat: Does its steps at least once, then again until this is true. | `steps`?, `until`?, `max`? |
-| `activate` | flow | step | Acts next: Someone takes their turn right after this one (an order given). With an order, they do exactly that. | `target`?, `order`? |
+| `activate` | flow | step | Acts next: Someone takes their turn right after this one (an order given). With an order, they do exactly that. | `target`?, `order`?, `again`? (no / yes) |
 | `stop` | flow | step | Stop here: The action ends here; what it did so far counts. For when nobody is left to go on. Also works inside a formula. | `label`? |
 | `skip` | flow | step | Don't offer it: In a goal's steps: this candidate isn't offered. Anywhere else it does nothing. |  |
 | `ask_character` | flow | value | Ask a character: Someone chooses during the action: you, when you play the turn; their model, when the AI does. The answer is the text of the choice. Change the list of choices in the quick-edit card or Raw JSON. | `who`?, `for`?, `text`?, `prompt`? |
@@ -723,8 +811,9 @@ The engine declares every step and value once, in `catalog.py`: its group, its p
 | `story` | telling | step | Story line: A line of what happened, in plain words, for the characters' story. With "Story only" this is all they read of the dice. | `text` |
 | `modify` | sheets | step | Change a stat: Changes a value on a sheet. Applied automatically; Undo reverts it. | `target`?, `path`?, `op`? (add / sub / set), `value`?, `min`?, `max`? |
 | `add_condition` | sheets | step | Add a condition: Puts a condition on someone. | `target`?, `condition` |
+| `add_trait` | sheets | step | Give a trait: Gives someone a trait (Dead, Veteran). | `target`?, `trait` |
+| `remove_trait` | sheets | step | Take a trait away: Takes a trait off someone. | `target`?, `trait` |
 | `remove_condition` | sheets | step | Remove a condition: Takes a condition off someone. | `target`?, `condition` |
-| `wear` | sheets | step | Wear an item: Lowers the durability of the item in a slot. Its state (dented…) follows; at 0 it's broken. | `target`?, `slot`?, `amount`? |
 | `disarm` | sheets | step | Disarm: Takes the item out of someone's slot. | `target`?, `slot`?, `to`? (ground / actor / bag) |
 | `equip` | sheets | step | Ready an item: Someone readies one of their own items (by name or catalog id). Whatever was in that slot goes back in the bag. | `target`?, `item`? |
 | `leave_table` | sheets | step | Take off the table: Someone leaves the scene (a mob flees): their sheet goes off the table once the action is done. Undo brings them back. | `target`? |
@@ -748,18 +837,25 @@ The engine declares every step and value once, in `catalog.py`: its group, its p
 | `get` | values | value | Stat: A value from a character sheet. If the target has no sheet, you're asked. | `path`, `default`? |
 | `var` | values | value | Remembered value: A value kept with Remember, or one of a formula's inputs. | `name` |
 | `modifier_total` | values | value | Total modifiers: Adds up a named modifier from someone's conditions and traits (e.g. damage_reduction). 0 if none. | `target`?, `key`? |
-| `item_stat` | values | value | Item stat: A stat of the item someone has equipped in a slot, as it is now: numbers shrink as it wears down, and a broken item gives nothing. Special stats: condition (durability %), durability, state, name. | `target`?, `slot`?, `stat`?, `default`? |
+| `item_stat` | values | value | Item stat: A stat the item someone has equipped in a slot gives (its stats), or its name. | `target`?, `slot`?, `stat`?, `default`? |
 | `formula` | values | both | Use a formula: Runs one of the ruleset's formulas (defined once under Formulas). | `name`?, `args`? |
 | `with_target` | values | value | With someone else as the target: Works out a value (often a formula) as if that character were the target. | `target`, `value` |
 | `math` | values | value | Calculate: Arithmetic on numbers. | `op`? (add / sub / mul / div / floor_div / min / max / mod / abs), `args`? |
 | `table` | values | value | Look up in a table: Reads a row of one of your tables. | `table`?, `key`?, `column`? |
 | `dice_pool` | values | both | Roll a dice pool: Rolls several dice and counts the successes: each die showing the number needed or more. A 1 always fails. "Beyond": when more than the highest face is needed (7+ on a d6), a die on its highest face is rolled again and needs this. | `count`?, `sides`?, `at_least`?, `beyond`?, `ones`?, `label`? |
 | `text` | values | value | Text: Text with {placeholders}. | `template`? |
-| `list` | values | value | List: Characters in play, and with "of: map objects" or "everything" the battle map's objects too, each written with the text and joined (or given as a list of names). Each one exposes {name}, {description}, {group}, {relation}, {kind}, {traits}, {note}, {owner} (ours / theirs), and on a battle map {distance}, {direction}, {where} (6 squares south) and {nearest_foe} (yes / no). Map objects also expose, by the capture rule, {would_take} (yes: standing here takes it), {contested} (foes are on it) and {contested_by} (the foes who stop you from taking it), and {hides_you} (it stands between you and the closest foe). The text can also be a calculation, worked out for each one. Characters on the map also expose {sees_you} (they can see the one asking) and {you_are_closest} (no foe of theirs that they see is closer than the one asking: they would go for them). | `of`? (any / friends / foes / objects / everything), `kind`?, `trait`?, `seen`?, `if`?, `from`?, `sort`? (order / distance / map), `max`?, `text`?, `sep`?, `last_sep`?, `as`? (text / names), `others`? |
+| `list` | values | value | List: Characters in play, and with "of: map objects" or "everything" the battle map's objects too, each written with the text and joined (or given as a list of names). Each one exposes {name}, {description}, {group}, {relation}, {kind}, {traits}, {note}, {owner} (ours / theirs), and on a battle map {distance}, {direction}, {where} (6 squares south) and {nearest_foe} (yes / no). Map objects also expose, by the capture rule, {would_take} (yes: standing here takes it), {contested} (foes are on it) and {contested_by} (the foes who stop you from taking it), and {hides_you} (it stands between you and the closest foe). The text can also be a calculation, worked out for each one. Characters on the map also expose {sees_you} (they can see the one asking) and {you_are_closest} (no foe of theirs that they see is closer than the one asking: they would go for them). | `of`? (any / friends / foes / objects / everything), `linked`?, `linked_to`?, `kind`?, `trait`?, `seen`?, `if`?, `from`?, `sort`? (order / distance / map), `max`?, `text`?, `sep`?, `last_sep`?, `as`? (text / names), `others`? |
 | `for_each` | phase | step | For each: Only in a phase's events, at the top: does its steps once for each character in the scene (each one the actor in turn), each one of a group, or each map place (the place the steps read and change). | `of`? (characters / places), `group`?, `if`?, `steps`? |
 | `write` | phase | step | Write in the scene: A line of narration in the scene (in italics), as it happens. Placeholders work: {actor.name}, {phase.round}. | `text` |
 | `checkpoint` | phase | step | New checkpoint: The part of the scene that ends here gets summarised, and the characters keep their memories of it. At most one per undo step: a second one in the same step does nothing. |  |
 | `set_rounds` | phase | step | Lasts … rounds: How many rounds the phase lasts: after that round it ends, and its next one starts. Any value: a number, a formula, an if. Usually in “When the phase starts”. Read it as phase.rounds and phase.last_round. Without one, the phase runs until you end it. | `value` |
+| `end_phase` | phase | step | End this phase now: The phase ends at once and its next one starts (as when its last round ends). Inside an If: “at the end of each turn, if every faction's rules hold, end this phase now”. |  |
+| `in_list` | values | value | In a list: Reads a list stat (a roster, an inventory…): give “count” (how many fit), “total” (the sum of a stat of those that fit), “names” or “entries”. Each entry is read as entry.<stat>, with its profile's stats, traits and items filled in (entry.traits). | `list`, `if`?, `give`? (count / total / names / entries), `field`? |
+| `add_to_list` | lists | step | Add to a list: Adds an entry to a list stat: {"profile": "fodder", "name": "…"} or any stats. | `list`, `entry` |
+| `remove_from_list` | lists | step | Remove from a list: Removes the entries of a list stat that fit. | `list`, `if` |
+| `choose` | lists | both | Choose: Someone picks one option: profiles, items, traits, conditions, entities, or any list. Options are filtered by “only those where” (read as option.<stat>). With “add to”, the pick goes into that list, and options that would break its owner's “Must hold” rules for good are left out. Who decides: the ruleset's default (Options), or here: the player / GM, the LLM (full prompt or reasoning only), or a roll table. | `from`, `if`?, `question`?, `add_to`?, `answers`? ( / gm / full / reasoning / table), `table`?, `save_as`? |
+| `bring_in` | lists | both | Bring them in: Each entry of a list (a roster) becomes someone at the table, in the list owner's group, placed on the battle map: inside an object with that name or trait, else next to someone, else with their group. Gives the names made. | `list`, `if`?, `where`?, `near`? |
+| `rules_hold` | values | value | Their rules hold: Yes when every “Must hold” rule on the cards they hold passes. “groups”: every faction. | `who`?, `when`? ( / always / before_play) |
 | `next_phase` | phase | step | Then start a phase: Which phase starts when this one ends, however it ends (its last round, a side has lost, or you end it from the phase bar). Put it in “When the phase ends”; inside an If to choose. The last one run counts; empty: no phase. | `phase`? |
 | `declare_winner` | phase | step | Declare the winner: Works out the score of each side of the phase (the calculation reads that side: @board(ask: "owned")), then writes who wins, or a draw. Also shown as the score so far. | `score` |
 | `end_if_lost` | phase | step | A side has lost: Checks each side of the phase: when only one side is left that hasn't lost, it wins, and the phase ends (its next one starts). | `lost`, `checkpoint`? (true / false) |

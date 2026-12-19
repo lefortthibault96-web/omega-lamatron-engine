@@ -4,8 +4,8 @@ copy_of: Chaff
 profile: chaff
 turnip28:
   category: red
-  models: 0
-  panic: 1
+  models: 4
+  panic: 0
   move: 6
   attacks: 1
   inaccuracy: 5
@@ -23,6 +23,7 @@ turnip28:
   follow: ''
   items:
     Black Powder Weapons: {item: black_powder, equipped: true}
+  last_scene: ''
 battle: long_march
 battle_unit: 6
 ---

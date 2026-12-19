@@ -18,11 +18,12 @@ turnip28:
   leash: 0
   weapon: ''
   commander: ''
-  conditions: [acted]
+  conditions: []
   traits: [officer, snob]
   follow: ''
   items:
     Pistols and Sabres: {item: pistols_sabres, equipped: true}
+  last_scene: ''
 battle: long_march
 battle_unit: 10
 ---

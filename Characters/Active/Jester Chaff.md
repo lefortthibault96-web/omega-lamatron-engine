@@ -5,7 +5,7 @@ profile: chaff
 turnip28:
   category: blue
   models: 4
-  panic: 2
+  panic: 0
   move: 6
   attacks: 1
   inaccuracy: 5
@@ -15,14 +15,15 @@ turnip28:
   smoke: 0
   range: 18
   command: 0
-  leash: 3
+  leash: 0
   weapon: ''
-  commander: Mister Peter the Gentleman
-  conditions: [powder_smoke, acted]
+  commander: ''
+  conditions: []
   traits: [coherency, follower, sharpshooters, vanguard, skirmish]
   follow: ''
   items:
     Black Powder Weapons: {item: black_powder, equipped: true}
+  last_scene: ''
 battle: long_march
 battle_unit: 13
 ---

@@ -23,6 +23,7 @@ turnip28:
   follow: ''
   items:
     Black Powder Weapons: {item: black_powder, equipped: true}
+  last_scene: ''
 battle: long_march
 battle_unit: 11
 ---

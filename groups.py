@@ -54,7 +54,10 @@ def find_group(cats: dict, text: str):
 def references(data: dict, gid: str) -> list[str]:
     """Where a group is used in the ruleset (stats, actions, start-of-turn rolls)."""
     out = []
-    for fid, f in ((data.get("sheet") or {}).get("fields") or {}).items():
+    stats = dict((data.get("sheet") or {}).get("fields") or {})
+    for e in (data.get("entities") or {}).values() if isinstance(data.get("entities"), dict) else []:
+        stats.update((e or {}).get("stats") or {}) if isinstance(e, dict) and isinstance(e.get("stats"), dict) else None
+    for fid, f in stats.items():
         if isinstance(f, dict) and gid in (f.get("categories") or []):
             out.append(f"stat {fid}")
     for aid, a in (data.get("actions") or {}).items():

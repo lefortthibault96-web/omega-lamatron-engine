@@ -4,8 +4,8 @@ copy_of: Toady
 profile: toady
 turnip28:
   category: red
-  models: 0
-  panic: 1
+  models: 1
+  panic: 0
   move: 6
   attacks: 1
   inaccuracy: 5
@@ -23,6 +23,7 @@ turnip28:
   follow: ''
   items:
     Pistols and Sabres: {item: pistols_sabres, equipped: true}
+  last_scene: ''
 battle: long_march
 battle_unit: 2
 ---

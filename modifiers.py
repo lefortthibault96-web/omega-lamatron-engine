@@ -118,6 +118,8 @@ def runtime(entry):
                 out["show_on_card"] = False
             if m.get("log") == "hidden":
                 out["in_log"] = False
+        elif t == "must_hold" and m.get("if") is not None:   # a rule that must hold for whoever has it
+            out.setdefault("must_hold", []).append({k: m.get(k) for k in ("if", "says", "when", "else") if m.get(k) is not None})
         elif t == "use_prompt" and m.get("prompt"):     # their turns use another prompt
             out.setdefault("use_prompt", []).append({"prompt": m["prompt"], "if": cond})
         elif t == "set" and m.get("name"):              # a value of their own: actor.<name> reads it
